@@ -2,7 +2,7 @@ import axios from 'axios';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const rawBaseUrl =
-  (process.env.EXPO_PUBLIC_API_URL || 'https://conza-production-b541.up.railway.app/api').trim();
+  (process.env.EXPO_PUBLIC_API_URL || 'https://conza-production-23fd.up.railway.app/api').trim();
 
 const trimmedBase = rawBaseUrl.replace(/\/+$/, '');
 const BASE_URL = trimmedBase.endsWith('/api') ? trimmedBase : `${trimmedBase}/api`;

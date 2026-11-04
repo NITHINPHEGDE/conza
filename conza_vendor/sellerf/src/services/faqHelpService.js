@@ -2,7 +2,7 @@
 // No auth token required — public read-only endpoints.
 
 const ADMIN_API_BASE_URL =
-  process.env.EXPO_PUBLIC_ADMIN_API_URL || 'https://conza-production-2328.up.railway.app/api';
+  process.env.EXPO_PUBLIC_ADMIN_API_URL || 'https://conza-production-d3c6.up.railway.app/api';
 
 /**
  * Fetch FAQ sections for the Vendor app.

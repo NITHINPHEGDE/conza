@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 // Use HTTPS — Railway does not expose raw port 5000 publicly
 const SOCKET_URL =
   process.env.EXPO_PUBLIC_SOCKET_URL ||
-  'https://conza-production-b541.up.railway.app';
+  'https://conza-production-23fd.up.railway.app';
 
 export const socket = io(SOCKET_URL, {
   autoConnect: false,

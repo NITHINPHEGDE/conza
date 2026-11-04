@@ -5,7 +5,9 @@
 // The URL is configured via EXPO_PUBLIC_CUSTOMER_API_URL in .env
 // (different from this app's seller backend URL).
 
-const CUSTOMER_API_URL = process.env.EXPO_PUBLIC_CUSTOMER_API_URL;
+const CUSTOMER_API_URL =
+  process.env.EXPO_PUBLIC_CUSTOMER_API_URL ||
+  'https://conza-production-23fd.up.railway.app/api';
 
 const fetchJSON = async (url) => {
   const res  = await fetch(url);

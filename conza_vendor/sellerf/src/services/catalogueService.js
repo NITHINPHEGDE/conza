@@ -4,7 +4,9 @@ import { api } from './apiClient';
 // Fetches publicly available rental/equipment products from the
 // customer-facing API. Unchanged — out of scope for the material catalogue
 // rework below.
-const CUSTOMER_API_URL = process.env.EXPO_PUBLIC_CUSTOMER_API_URL;
+const CUSTOMER_API_URL =
+  process.env.EXPO_PUBLIC_CUSTOMER_API_URL ||
+  'https://conza-production-23fd.up.railway.app/api';
 
 const fetchJSON = async (url) => {
   const res  = await fetch(url);

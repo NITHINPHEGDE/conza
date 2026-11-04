@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://conza-production-2328.up.railway.app/api'
+const API_BASE_URL = import.meta.env.VITE_API_URL || 'https://conza-production-d3c6.up.railway.app/api'
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem('adminToken')

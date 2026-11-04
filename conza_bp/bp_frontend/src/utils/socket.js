@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 // ✅ Must match your Render URL (no /api suffix for socket)
 const SOCKET_URL =
-  process.env.EXPO_PUBLIC_SOCKET_URL || 'https://conza-production-9d11.up.railway.app';
+  process.env.EXPO_PUBLIC_SOCKET_URL || 'https://conza-production-05d3.up.railway.app';
 
 export const socket = io(SOCKET_URL, {
   autoConnect: false,
