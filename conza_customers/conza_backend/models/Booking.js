@@ -151,7 +151,9 @@ const bookingSchema = new mongoose.Schema(
       reportedAt: { type: Date, default: null }
     },
 
+    bookingGroupId: { type: String, default: null },
     idempotencyKey: { type: String, default: null, sparse: true, index: true },
+    idempotencyHash: { type: String, default: null },
   },
   { timestamps: true }
 );
@@ -173,5 +175,14 @@ bookingSchema.index({ status: 1, createdAt: -1 });
 
 // autobook: find this worker's pending candidate requests fast
 bookingSchema.index({ isAutobook: 1, 'workerStatuses.worker': 1, 'workerStatuses.status': 1 });
+
+// group index for fast retrieval of all bookings in a bulk checkout
+bookingSchema.index({ bookingGroupId: 1 });
+
+// compound unique index for reliable idempotency per customer (only indexing string keys to avoid null collision)
+bookingSchema.index(
+  { user: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
 
 module.exports = mongoose.model('Booking', bookingSchema);

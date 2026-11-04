@@ -1,5 +1,16 @@
 // bp_backend/utils/cacheHelpers.js
+const crypto = require('crypto');
 const { getRedis } = require('../config/redis');
+
+const RELEASE_LOCK_LUA = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("del", KEYS[1])
+else
+  return 0
+end
+`;
+
+const RETRY_DELAYS_MS = [50, 100, 200];
 
 const withCache = async (key, ttl, fetcher) => {
   const redis = getRedis();
@@ -12,7 +23,7 @@ const withCache = async (key, ttl, fetcher) => {
   }
 
   const lockKey  = `lock:${key}`;
-  const lockVal  = Date.now().toString();
+  const lockVal  = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const lockTTL  = 2;
   let   acquired = false;
 
@@ -22,11 +33,15 @@ const withCache = async (key, ttl, fetcher) => {
   } catch (_) {}
 
   if (!acquired) {
-    await new Promise((r) => setTimeout(r, 100));
-    try {
-      const cached = await redis.get(key);
-      if (cached !== null) return JSON.parse(cached);
-    } catch (_) {}
+    for (const delayMs of RETRY_DELAYS_MS) {
+      await new Promise((r) => setTimeout(r, delayMs));
+      try {
+        const cached = await redis.get(key);
+        if (cached !== null) return JSON.parse(cached);
+      } catch (_) {
+        return fetcher();
+      }
+    }
     return fetcher();
   }
 
@@ -40,8 +55,7 @@ const withCache = async (key, ttl, fetcher) => {
     return data;
   } finally {
     try {
-      const current = await redis.get(lockKey);
-      if (current === lockVal) await redis.del(lockKey);
+      await redis.eval(RELEASE_LOCK_LUA, 1, lockKey, lockVal);
     } catch (_) {}
   }
 };

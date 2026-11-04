@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import useAppStore from '../store/useAppStore';
 import { bookingAPI } from '../api/bookingAPI';
 
@@ -6,6 +6,8 @@ export const useBooking = (type) => {
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState(null);
   const [success, setSuccess] = useState(false);
+  const checkoutIdempotencyKeyRef = useRef(null);
+  const checkoutParamsSignatureRef = useRef(null);
 
   const clearCart          = useAppStore((s) => s.clearCart);
   const clearRentalCart    = useAppStore((s) => s.clearRentalCart);
@@ -97,85 +99,94 @@ export const useBooking = (type) => {
       // own price, so each worker gets their own request, their own
       // accept/status lifecycle, their own payment, and the customer gets
       // one status card per worker.
+      // ── Labour booking (manual selection) → atomic bulk booking ───────
+      // Issue #22: Replaced client-side sequential loop with atomic POST /api/bookings/bulk.
+      // Generates one idempotency key per checkout attempt and keeps it stable across retries.
       if (type === 'labour') {
         const { selectedWorkers, category } = bookingData;
         const workersList = selectedWorkers || [];
         if (!workersList.length) {
           throw new Error('Please select at least one worker');
         }
-        const isMultiDay = !isImmediate && totalDays && totalDays > 1;
 
-        const createdBookings = [];
-        for (const worker of workersList) {
-          // These are a display-only estimate sent along with the request —
-          // the backend always recomputes the authoritative bill from the
-          // admin panel's Finance → Pricing → Labour settings and ignores
-          // any client-supplied figures for the actual charge.
-          const sub = isMultiDay
-            ? (Number(worker.perDayCharge) || Number(worker.pricePerDay) || 0) * totalDays
-            : (Number(worker.pricePerDay) || 0);
-          const fee = Math.round(sub * 0.05);
+        const workerIds = workersList
+          .map((w) => (typeof w === 'object' ? (w._id || w.id) : w))
+          .filter(Boolean);
 
-          const payload = {
-            bookingType:   'labour',
-            category,
-            workers:        [worker._id || worker.id],
-            workerSnapshot: [worker],
-            subtotal:       sub,
-            platformFee:    fee,
-            total:          sub + fee,
-            houseNumber:    houseNumber || '',
-            houseName:      houseName   || '',
-            street:         street      || '',
-            address:        street      || '',
-            area:           area        || '',
-            city,
-            district:       district    || '',
-            state:          state       || '',
-            pincode,
-            latitude:       latitude  || userLat,
-            longitude:      longitude || userLng,
-            paymentMethod:  paymentMethod || 'cod',
-            description:    description   || '',
-            isImmediate:    isImmediate !== undefined ? isImmediate : true,
-            scheduledDate:    scheduledDate    || null,
-            scheduledEndDate: scheduledEndDate || null,
-            scheduledDates:   scheduledDates   || [],
-            totalDays:        totalDays        || 1,
-          };
+        const currentSignature = `${category}:${[...workerIds].sort().join(',')}:${city}:${pincode}:${isImmediate}:${scheduledDate}:${totalDays}`;
+        if (!checkoutIdempotencyKeyRef.current || checkoutParamsSignatureRef.current !== currentSignature) {
+          checkoutIdempotencyKeyRef.current = `bulk_${Date.now()}_${Math.random().toString(36).substring(2, 11)}`;
+          checkoutParamsSignatureRef.current = currentSignature;
+        }
+        const currentIdempotencyKey = checkoutIdempotencyKeyRef.current;
 
-          const result = await bookingAPI.createBooking(payload);
-          if (result.success && result.booking?._id) {
-            if (targetProjectId) {
+        const payload = {
+          bookingType:      'labour',
+          category,
+          workers:          workerIds,
+          workerSnapshot:   workersList,
+          idempotencyKey:   currentIdempotencyKey,
+          houseNumber:      houseNumber || '',
+          houseName:        houseName   || '',
+          street:           street      || '',
+          address:          street      || '',
+          area:             area        || '',
+          city,
+          district:         district    || '',
+          state:            state       || '',
+          pincode,
+          latitude:         latitude  || userLat,
+          longitude:        longitude || userLng,
+          paymentMethod:    paymentMethod || 'cod',
+          description:      description   || '',
+          isImmediate:      isImmediate !== undefined ? isImmediate : true,
+          scheduledDate:    scheduledDate    || null,
+          scheduledEndDate: scheduledEndDate || null,
+          scheduledDates:   scheduledDates   || [],
+          totalDays:        totalDays        || 1,
+        };
+
+        const result = await bookingAPI.createBulkBookings(payload);
+
+        if (result?.success && Array.isArray(result.bookings) && result.bookings.length) {
+          // Reset key and signature only after confirmed success
+          checkoutIdempotencyKeyRef.current = null;
+          checkoutParamsSignatureRef.current = null;
+
+          const createdBookings = [];
+          for (let i = 0; i < result.bookings.length; i++) {
+            const b = result.bookings[i];
+            const worker = workersList[i] || b.workerSnapshot?.[0] || {};
+            const workerName = worker.fullName || worker.name || 'Worker';
+
+            if (targetProjectId && b._id) {
               try {
                 await addAttachmentToProject(targetProjectId, {
                   refModel: 'Booking',
-                  refId: result.booking._id,
+                  refId:    b._id,
                 });
               } catch (attErr) {
                 console.warn('[useBooking] Auto-attach labour booking failed:', attErr?.message || attErr);
               }
             }
+
             createdBookings.push({
-              refModel: 'Booking',
-              refId:    result.booking._id,
-              title:    category
-                ? `${category} Booking — ${worker.fullName || worker.name || 'Worker'}`
-                : 'Labour Booking',
+              refModel:       'Booking',
+              refId:          b._id,
+              title:          category ? `${category} Booking — ${workerName}` : 'Labour Booking',
+              bookingGroupId: b.bookingGroupId || result.bookingGroupId,
             });
           }
+
+          if (createdBookings.length) {
+            await setActiveBookingId(createdBookings[createdBookings.length - 1].refId);
+          }
+
+          setSuccess(true);
+          return createdBookings;
         }
 
-        if (createdBookings.length) {
-          // "Resume tracking" banner can only point at one job at a time —
-          // point it at the most recently created one. The Status tab
-          // (which lists every booking document independently) is the
-          // real source of truth for all of them, not just this pointer.
-          await setActiveBookingId(createdBookings[createdBookings.length - 1].refId);
-        }
-
-        setSuccess(true);
-        return createdBookings.length ? createdBookings : null;
+        throw new Error(result?.message || 'Failed to create bulk bookings');
       }
 
       // ── Material order → atomic seller checkout API ─────────────────────

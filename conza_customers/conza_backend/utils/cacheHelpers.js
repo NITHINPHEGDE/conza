@@ -1,7 +1,18 @@
 // conza_backend/utils/cacheHelpers.js
+const crypto = require('crypto');
 const { getRedis } = require('../config/redis');
 
 const DEFAULT_TTL = 10; // seconds
+
+const RELEASE_LOCK_LUA = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+  return redis.call("del", KEYS[1])
+else
+  return 0
+end
+`;
+
+const RETRY_DELAYS_MS = [50, 100, 200];
 
 /**
  * Generic cache-aside helper with stampede protection via a mutex lock.
@@ -21,7 +32,7 @@ const withCache = async (key, ttl, fetcher) => {
 
   // ── Stampede guard: acquire a short mutex lock ──────────────────────────
   const lockKey  = `lock:${key}`;
-  const lockVal  = Date.now().toString();
+  const lockVal  = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const lockTTL  = 2; // seconds
   let   acquired = false;
 
@@ -31,12 +42,17 @@ const withCache = async (key, ttl, fetcher) => {
   } catch (_) {}
 
   if (!acquired) {
-    // Another request is populating. Poll briefly then return DB fallback.
-    await new Promise((r) => setTimeout(r, 100));
-    try {
-      const cached = await redis.get(key);
-      if (cached !== null) return JSON.parse(cached);
-    } catch (_) {}
+    // Another request is populating the cache. Poll with bounded backoff.
+    for (const delayMs of RETRY_DELAYS_MS) {
+      await new Promise((r) => setTimeout(r, delayMs));
+      try {
+        const cached = await redis.get(key);
+        if (cached !== null) return JSON.parse(cached);
+      } catch (_) {
+        // Redis down or error — fall through to DB
+        return fetcher();
+      }
+    }
     return fetcher();
   }
 
@@ -69,9 +85,8 @@ const withCache = async (key, ttl, fetcher) => {
     return data;
   } finally {
     try {
-      // Release lock only if we still own it
-      const current = await redis.get(lockKey);
-      if (current === lockVal) await redis.del(lockKey);
+      // Atomically release lock only if we still own it
+      await redis.eval(RELEASE_LOCK_LUA, 1, lockKey, lockVal);
     } catch (_) {}
   }
 };

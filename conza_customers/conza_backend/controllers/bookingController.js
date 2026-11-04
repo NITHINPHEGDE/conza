@@ -1,3 +1,4 @@
+const crypto           = require('crypto');
 const mongoose         = require('mongoose');
 const Redlock          = require('redlock');
 const { getRedis }     = require('../config/redis');
@@ -736,6 +737,502 @@ const createBooking = async (req, res) => {
     }
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+};
+
+// ── POST /api/bookings/bulk ───────────────────────────────────────────────
+// Reliable bulk booking creation for multiple workers in a single checkout.
+// Creates one independent Booking document per worker inside a single atomic
+// MongoDB multi-document transaction, linked by a shared `bookingGroupId`.
+const createBulkBookings = async (req, res) => {
+  let session = null;
+  let locks = [];
+  let idempotencyRedisLockAcquired = false;
+  let idempotencyLockKey = null;
+
+  try {
+    const {
+      bookingType, category, workers: rawWorkers, workerIds: rawWorkerIds,
+      workerSnapshots, workerSnapshot: rawWorkerSnapshot,
+      houseNumber, houseName, street, area, city, district, state, pincode,
+      address, latitude, longitude,
+      paymentMethod, scheduledDate, scheduledEndDate, scheduledDates, totalDays,
+      notes, description, isImmediate,
+    } = req.body;
+
+    const idempotencyKey =
+      req.headers['idempotency-key'] ||
+      req.headers['x-idempotency-key'] ||
+      req.body.idempotencyKey ||
+      null;
+
+    // ── 1. Basic Payload Validation ─────────────────────────────────────────
+    if (!city || !pincode) {
+      return res.status(400).json({ success: false, message: 'Missing required booking fields (city, pincode)' });
+    }
+
+    if (bookingType && bookingType !== 'labour') {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid bookingType: only labour bookings are supported on this endpoint',
+      });
+    }
+
+    if (!category || !category.trim()) {
+      return res.status(400).json({ success: false, message: 'Category is required' });
+    }
+
+    const workerListInput = rawWorkers || rawWorkerIds || [];
+    if (!Array.isArray(workerListInput) || workerListInput.length === 0) {
+      return res.status(400).json({ success: false, message: 'At least one worker must be selected' });
+    }
+
+    const MAX_BULK_WORKERS = 10;
+    if (workerListInput.length > MAX_BULK_WORKERS) {
+      return res.status(400).json({
+        success: false,
+        message: `A maximum of ${MAX_BULK_WORKERS} workers can be booked in a single request`,
+      });
+    }
+
+    // Extract string IDs (handling string array or object array with _id/id)
+    const workerIds = workerListInput.map((w) => {
+      if (typeof w === 'string') return w.trim();
+      return (w?._id || w?.id || '').toString().trim();
+    });
+
+    for (const wid of workerIds) {
+      if (!mongoose.Types.ObjectId.isValid(wid)) {
+        return res.status(400).json({ success: false, message: `Invalid worker ID: ${wid}` });
+      }
+    }
+
+    const uniqueWorkerIds = [...new Set(workerIds)];
+    if (uniqueWorkerIds.length !== workerIds.length) {
+      return res.status(400).json({
+        success: false,
+        message: 'Duplicate worker IDs are not allowed in a single booking request',
+      });
+    }
+
+    // ── 2. Idempotency Check & Concurrency Lock ─────────────────────────────
+    const sortedWorkerIds = [...workerIds].sort();
+    const normalizedPayload = {
+      userId: req.user._id.toString(),
+      category: category.trim().toLowerCase(),
+      workers: sortedWorkerIds,
+      city: city.trim().toLowerCase(),
+      pincode: pincode.toString().trim(),
+      isImmediate: isImmediate !== undefined ? !!isImmediate : true,
+      scheduledDate: scheduledDate ? new Date(scheduledDate).toISOString() : null,
+      totalDays: Number(totalDays) || 1,
+    };
+    const payloadHash = crypto.createHash('sha256').update(JSON.stringify(normalizedPayload)).digest('hex');
+
+    if (idempotencyKey) {
+      // Preliminary check for existing bookings created by this idempotency key
+      let firstExisting = await Booking.findOne({
+        user: req.user._id,
+        idempotencyKey: `${idempotencyKey}:${sortedWorkerIds[0]}`,
+      }).lean();
+
+      if (!firstExisting) {
+        firstExisting = await Booking.findOne({
+          user: req.user._id,
+          idempotencyKey: { $regex: `^${escapeRegex(idempotencyKey)}:` },
+        }).lean();
+      }
+
+      if (firstExisting) {
+        if (firstExisting.idempotencyHash && firstExisting.idempotencyHash !== payloadHash) {
+          return res.status(409).json({
+            success: false,
+            message: 'Idempotency key has already been used with different request parameters',
+          });
+        }
+
+        const existingBookings = await Booking.find({
+          user: req.user._id,
+          bookingGroupId: firstExisting.bookingGroupId,
+        }).sort({ createdAt: 1 }).lean();
+
+        logger.info({ count: existingBookings.length, idempotencyKey }, 'Returning idempotent replayed bulk booking');
+        return res.status(200).json({
+          success: true,
+          bookingGroupId: firstExisting.bookingGroupId,
+          bookings: existingBookings,
+          idempotentReplay: true,
+        });
+      }
+
+      // Concurrency guard: acquire Redis mutex on (user + idempotencyKey)
+      try {
+        const redis = getRedis();
+        idempotencyLockKey = `lock:idempotency:bulk:${req.user._id}:${idempotencyKey}`;
+        const acquired = await redis.set(idempotencyLockKey, '1', 'EX', 10, 'NX');
+        if (acquired === 'OK') {
+          idempotencyRedisLockAcquired = true;
+        } else {
+          // Another request is in-flight with the exact same idempotency key.
+          // Poll briefly (up to 1200ms) for it to commit and return the result.
+          for (let i = 0; i < 12; i++) {
+            await new Promise((r) => setTimeout(r, 100));
+            let recheck = await Booking.findOne({
+              user: req.user._id,
+              idempotencyKey: `${idempotencyKey}:${sortedWorkerIds[0]}`,
+            }).lean();
+            if (!recheck) {
+              recheck = await Booking.findOne({
+                user: req.user._id,
+                idempotencyKey: { $regex: `^${escapeRegex(idempotencyKey)}:` },
+              }).lean();
+            }
+            if (recheck) {
+              const existingBookings = await Booking.find({
+                user: req.user._id,
+                bookingGroupId: recheck.bookingGroupId,
+              }).sort({ createdAt: 1 }).lean();
+              return res.status(200).json({
+                success: true,
+                bookingGroupId: recheck.bookingGroupId,
+                bookings: existingBookings,
+                idempotentReplay: true,
+              });
+            }
+          }
+          return res.status(409).json({
+            success: false,
+            message: 'A booking request with this idempotency key is currently processing. Please wait.',
+          });
+        }
+      } catch (redisErr) {
+        logger.warn({ err: redisErr }, 'Redis idempotency lock check failed, proceeding to database transaction');
+      }
+    }
+
+    // ── 3. Worker Eligibility & Compatibility Validation ────────────────────
+    const workerDocs = await Worker.find({ _id: { $in: workerIds } })
+      .select('fullName username categories minCharge baseCharge perDayCharge status isVerified isAvailable pushToken')
+      .lean();
+
+    if (workerDocs.length !== workerIds.length) {
+      const foundIds = new Set(workerDocs.map((w) => w._id.toString()));
+      const missing = workerIds.filter((id) => !foundIds.has(id));
+      return res.status(404).json({
+        success: false,
+        message: 'One or more selected workers could not be found. Please refresh and select an available worker.',
+        missingWorkerIds: missing,
+      });
+    }
+
+    // Worker lookup map for quick access
+    const workerMap = new Map();
+    for (const w of workerDocs) {
+      workerMap.set(w._id.toString(), w);
+
+      if (w.isVerified !== true) {
+        return res.status(400).json({
+          success: false,
+          message: `Worker "${w.fullName}" is not verified for bookings. Please choose another worker.`,
+        });
+      }
+      if (w.status !== 'active') {
+        return res.status(400).json({
+          success: false,
+          message: `Worker "${w.fullName}" is currently inactive. Please choose another worker.`,
+        });
+      }
+      if (w.isAvailable === false) {
+        return res.status(409).json({
+          success: false,
+          message: `Worker "${w.fullName}" is currently occupied on another job. Please choose an available worker.`,
+        });
+      }
+
+      const matchesCat = (w.categories || []).some(
+        (c) => c.name && c.name.trim().toLowerCase() === category.trim().toLowerCase()
+      ) || (w.category && w.category.trim().toLowerCase() === category.trim().toLowerCase());
+
+      if (!matchesCat) {
+        return res.status(400).json({
+          success: false,
+          message: `Worker "${w.fullName}" does not offer services in category "${category}".`,
+        });
+      }
+    }
+
+    // ── 4. Server-Authoritative Pricing Calculation ─────────────────────────
+    const [labourConfig, categoryDoc] = await Promise.all([
+      getLabourPricingConfig(),
+      ServiceCategory.findOne({ name: categoryMatcher(category) }).select('baseCharge').lean(),
+    ]);
+
+    // Build worker snapshot lookup if client passed snapshots, otherwise use DB docs
+    const clientSnapshotMap = new Map();
+    const inputSnapshots = Array.isArray(workerSnapshots)
+      ? workerSnapshots
+      : (Array.isArray(rawWorkerSnapshot) ? rawWorkerSnapshot : []);
+    for (const snap of inputSnapshots) {
+      const sid = (snap?._id || snap?.id || '').toString();
+      if (sid) clientSnapshotMap.set(sid, snap);
+    }
+
+    const bookingGroupId = `grp_${new mongoose.Types.ObjectId().toString()}`;
+    const bookingDocsToInsert = [];
+
+    for (const wid of workerIds) {
+      const wDoc = workerMap.get(wid);
+      const catEntry = (wDoc.categories || []).find(
+        (c) => c.name && c.name.trim().toLowerCase() === category.trim().toLowerCase()
+      ) || wDoc.categories?.[0] || null;
+
+      const perDayRate = catEntry?.perDayCharge || catEntry?.minCharge || wDoc.minCharge || wDoc.baseCharge || 0;
+      const isScheduled = !isImmediate;
+      const rawBase = isScheduled
+        ? perDayRate * (Number(totalDays) || 1)
+        : (catEntry?.minCharge || wDoc.minCharge || perDayRate || 0);
+
+      const bill = computeLabourBill(rawBase, labourConfig, categoryDoc?.baseCharge);
+
+      const workerSnapshotData = clientSnapshotMap.get(wid) || {
+        _id:          wDoc._id,
+        fullName:     wDoc.fullName,
+        name:         wDoc.fullName,
+        pricePerDay:  catEntry?.minCharge || wDoc.minCharge || 0,
+        minCharge:    wDoc.minCharge || 0,
+        baseCharge:   wDoc.baseCharge || 0,
+        perDayCharge: catEntry?.perDayCharge || wDoc.perDayCharge || 0,
+        rating:       wDoc.rating || 5,
+      };
+
+      bookingDocsToInsert.push({
+        user:           req.user._id,
+        bookingGroupId,
+        bookingType:    'labour',
+        workers:        [wDoc._id],
+        workerSnapshot: [workerSnapshotData],
+        category,
+        items:          [],
+        houseNumber:    houseNumber || '',
+        houseName:      houseName   || '',
+        street:         street      || '',
+        address:        address || street || '',
+        area:           area        || '',
+        city,
+        district:       district    || '',
+        state:          state       || '',
+        pincode,
+        latitude:       latitude  || null,
+        longitude:      longitude || null,
+        subtotal:       bill.subtotal,
+        platformFee:    bill.serviceCharge + bill.platformCommissionAmount,
+        total:          bill.total,
+        billing: {
+          baseCost:                 bill.baseCost,
+          costRate:                 bill.costRate,
+          costRateAmount:           bill.costRateAmount,
+          peakHourApplied:          bill.peakHourApplied,
+          peakHourMultiplier:       bill.peakHourMultiplier,
+          minBookingFeeApplied:     bill.minBookingFeeApplied,
+          minBookingFee:            bill.minBookingFee,
+          serviceCharge:            bill.serviceCharge,
+          platformCommission:       bill.platformCommission,
+          platformCommissionAmount: bill.platformCommissionAmount,
+          cancellationFee:          bill.cancellationFee,
+        },
+        paymentMethod:    'pending',
+        paymentStatus:    'unpaid',
+        scheduledDate:    scheduledDate    || null,
+        scheduledEndDate: scheduledEndDate || null,
+        scheduledDates:   scheduledDates   || [],
+        totalDays:        totalDays        || 1,
+        isImmediate:      isImmediate !== undefined ? isImmediate : true,
+        notes:            notes       || '',
+        description:      description || '',
+        idempotencyKey:   idempotencyKey ? `${idempotencyKey}:${wDoc._id}` : null,
+        idempotencyHash:  idempotencyKey ? payloadHash : null,
+      });
+    }
+
+    // ── 5. Acquire Concurrency Locks (Redlock) ──────────────────────────────
+    const lockKeys = workerIds.map((id) => `lock:worker:${id}`);
+    try {
+      locks = await Promise.all(
+        lockKeys.map((k) =>
+          getRedlock().acquire([k], parseInt(process.env.REDIS_LOCK_TTL) || 5000)
+        )
+      );
+    } catch (lockErr) {
+      logger.warn({ err: lockErr }, 'Could not acquire Redlock for all workers, proceeding with MongoDB transaction');
+    }
+
+    // ── 6. Start Multi-Document MongoDB Transaction ──────────────────────────
+    session = await mongoose.startSession();
+    session.startTransaction();
+
+    let createdBookings;
+    try {
+      // Recheck worker availability and status as close to the write as possible
+      const freshActiveWorkers = await Worker.find({
+        _id: { $in: workerIds },
+        status: 'active',
+        isVerified: true,
+        isAvailable: { $ne: false },
+      }).session(session).select('_id').lean();
+
+      if (freshActiveWorkers.length !== workerIds.length) {
+        const err = new Error('One or more selected workers became unavailable or ineligible during checkout. Please choose an available worker.');
+        err.status = 409;
+        throw err;
+      }
+
+      createdBookings = await Booking.create(bookingDocsToInsert, { session });
+      await session.commitTransaction();
+      session.endSession();
+      session = null;
+    } catch (txErr) {
+      if (session && session.inTransaction()) {
+        await session.abortTransaction().catch(() => {});
+      }
+      if (session) {
+        session.endSession();
+        session = null;
+      }
+
+      // Check if duplicate key error occurred due to concurrent identical request
+      if (txErr.code === 11000 && idempotencyKey) {
+        logger.info({ idempotencyKey }, 'Concurrent duplicate key caught, replaying committed bulk booking');
+        let recheckBooking = await Booking.findOne({
+          user: req.user._id,
+          idempotencyKey: `${idempotencyKey}:${sortedWorkerIds[0]}`,
+        }).lean();
+
+        if (!recheckBooking) {
+          recheckBooking = await Booking.findOne({
+            user: req.user._id,
+            idempotencyKey: { $regex: `^${escapeRegex(idempotencyKey)}:` },
+          }).lean();
+        }
+
+        if (recheckBooking) {
+          if (recheckBooking.idempotencyHash && recheckBooking.idempotencyHash !== payloadHash) {
+            return res.status(409).json({
+              success: false,
+              message: 'Idempotency key has already been used with different request parameters',
+            });
+          }
+
+          const recheckBookings = await Booking.find({
+            user: req.user._id,
+            bookingGroupId: recheckBooking.bookingGroupId,
+          }).sort({ createdAt: 1 }).lean();
+
+          if (recheckBookings.length > 0) {
+            return res.status(200).json({
+              success: true,
+              bookingGroupId: recheckBooking.bookingGroupId,
+              bookings: recheckBookings,
+              idempotentReplay: true,
+            });
+          }
+        }
+      }
+      throw txErr;
+    }
+
+    logger.info({ bookingGroupId, count: createdBookings.length, workers: workerIds }, 'Bulk labour bookings created successfully');
+
+    // ── 7. Post-Commit Side-Effects ─────────────────────────────────────────
+    // User booking list cache invalidation
+    await invalidateCache(`bookings:user:${req.user._id}:*`).catch(() => {});
+
+    // Per-worker cache invalidations
+    await Promise.allSettled(
+      workerIds.map((wId) => invalidateCache(`bp:worker:${wId}:requests:pending:*`))
+    ).catch(() => {});
+
+    // Socket.IO real-time notification
+    try {
+      const { getIO } = require('../services/socketService');
+      const io = getIO();
+
+      for (const booking of createdBookings) {
+        const singleWorkerId = booking.workers?.[0]?.toString();
+        if (singleWorkerId) {
+          io.to(`worker_${singleWorkerId}`).emit('new_request', {
+            bookingId: booking._id.toString(),
+            bookingGroupId,
+          });
+        }
+
+        io.to(`customer_${req.user._id}`).emit('booking_updated', {
+          operationType:   'insert',
+          bookingId:       booking._id.toString(),
+          bookingGroupId,
+          status:          'pending',
+          bookingSnapshot: null,
+        });
+      }
+    } catch (socketErr) {
+      logger.warn({ err: socketErr }, 'Socket emit failed for bulk booking (non-fatal)');
+    }
+
+    // Push notifications (fire-and-forget, best-effort)
+    Worker.find({ _id: { $in: workerIds } })
+      .select('pushToken fullName')
+      .lean()
+      .then((workers) => {
+        const pushPromises = workers
+          .filter((w) => w.pushToken)
+          .map((w) => {
+            const bookingForWorker = createdBookings.find((b) =>
+              b.workers.some((wid) => wid.toString() === w._id.toString())
+            );
+            return sendPushNotification(
+              w.pushToken,
+              '🔧 New Job Request!',
+              `New ${category || 'labour'} job in ${city}. ₹${bookingForWorker ? bookingForWorker.total : ''}`,
+              {
+                bookingId: bookingForWorker ? bookingForWorker._id.toString() : '',
+                bookingGroupId,
+                type: 'new_request',
+              }
+            );
+          });
+        return Promise.allSettled(pushPromises);
+      })
+      .catch(() => {});
+
+    // Analytics / Job count increment (non-blocking)
+    Worker.updateMany(
+      { _id: { $in: workerIds } },
+      { $inc: { totalJobs: 1 } }
+    ).catch(() => {});
+
+    return res.status(201).json({
+      success: true,
+      bookingGroupId,
+      bookings: createdBookings,
+    });
+  } catch (err) {
+    if (session && session.inTransaction()) {
+      await session.abortTransaction().catch(() => {});
+    }
+    if (session) {
+      session.endSession();
+    }
+    logger.error({ err, userId: req.user?._id }, 'createBulkBookings failed');
+    return res.status(err.status || 500).json({ success: false, message: err.message || 'Bulk booking creation failed' });
+  } finally {
+    if (locks.length > 0) {
+      await Promise.allSettled(locks.map((lock) => lock.release())).catch(() => {});
+    }
+    if (idempotencyRedisLockAcquired && idempotencyLockKey) {
+      try {
+        const redis = getRedis();
+        await redis.del(idempotencyLockKey);
+      } catch (_) {}
+    }
   }
 };
 
@@ -1858,4 +2355,4 @@ const payBooking = async (req, res) => {
   }
 };
 
-module.exports = { createBooking, createAutobookBooking, getMyBookings, getBookingById, cancelBooking, confirmCompletion, reportIssue, submitReview, getLabourBillPreview, updateBookingNotes, getBookingPayment, payBooking }; 
+module.exports = { createBooking, createBulkBookings, createAutobookBooking, getMyBookings, getBookingById, cancelBooking, confirmCompletion, reportIssue, submitReview, getLabourBillPreview, updateBookingNotes, getBookingPayment, payBooking }; 

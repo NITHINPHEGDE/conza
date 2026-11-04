@@ -7,6 +7,12 @@ export const bookingAPI = {
     return res.data;
   },
 
+  createBulkBookings: async (data) => {
+    const headers = data?.idempotencyKey ? { 'idempotency-key': data.idempotencyKey } : {};
+    const res = await api.post('/bookings/bulk', data, { headers });
+    return res.data;
+  },
+
   createAutobookBooking: async (data) => {
     const res = await api.post('/bookings/autobook', data);
     return res.data;
