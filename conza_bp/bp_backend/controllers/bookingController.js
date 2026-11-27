@@ -144,15 +144,24 @@ const acceptAutobookRequest = async (req, res) => {
     try {
       const { getIO } = require('../services/socketService');
       const io = getIO();
-      io.to(`customer_${updated.user}`).emit('autobook_worker_accepted', {
+      const acceptPayload = {
         customerId: updated.user.toString(),
         bookingId, workerId: workerId.toString(), acceptedCount, requiredWorkers: updated.requiredWorkers, fullyStaffed,
-      });
+      };
+      // Local emit (no-op for customer — they're on the customer backend socket)
+      io.to(`customer_${updated.user}`).emit('autobook_worker_accepted', acceptPayload);
+      // ── Relay to customer backend so the customer's socket actually receives it ──
+      notifyCustomerBackend(`customer_${updated.user}`, 'autobook_worker_accepted', acceptPayload);
+
       closedWorkerIds.forEach((wId) => {
         io.to(`worker_${wId}`).emit('autobook_request_closed', { bookingId });
       });
       if (fullyStaffed) {
-        io.to(`booking_${bookingId}`).emit('booking_status_changed', { customerId: updated.user.toString(), bookingId, status: 'accepted', isAutobook: true });
+        const staffedPayload = { customerId: updated.user.toString(), bookingId, status: 'accepted', isAutobook: true };
+        io.to(`booking_${bookingId}`).emit('booking_status_changed', staffedPayload);
+        // ── Relay fully-staffed event to customer backend ──────────────────────
+        notifyCustomerBackend(`booking_${bookingId}`, 'booking_status_changed', staffedPayload);
+        notifyCustomerBackend(`customer_${updated.user}`, 'booking_status_changed', staffedPayload);
       }
     } catch (err) {
       logger.error({ err }, 'Failed to emit autobook accept events');
@@ -299,10 +308,14 @@ const updateBookingStatus = async (req, res) => {
           io.to(`customer_${booking.user}`).emit('booking_updated', updatedPayload);
           notifyCustomerBackend(`customer_${booking.user}`, 'booking_updated', updatedPayload);
         }
-        io.to(`booking_${bookingId}`).emit('worker_status_changed', {
+        const workerStatusPayload = {
           customerId: booking.user.toString(),
           bookingId, workerId: workerIdStr, status: entry.status, isAutobook: true,
-        });
+        };
+        io.to(`booking_${bookingId}`).emit('worker_status_changed', workerStatusPayload);
+        // ── Relay worker_status_changed to customer backend ───────────────────
+        notifyCustomerBackend(`booking_${bookingId}`, 'worker_status_changed', workerStatusPayload);
+        notifyCustomerBackend(`customer_${booking.user}`, 'worker_status_changed', workerStatusPayload);
       } catch (err) {
         logger.error({ err }, 'Failed to emit autobook worker status event');
       }
