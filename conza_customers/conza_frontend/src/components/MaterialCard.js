@@ -1,4 +1,6 @@
 import React, { useCallback, useMemo, useState, useEffect } from 'react';
+import { Image as ExpoImage } from 'expo-image';
+import { getOptimizedImageUrl } from '../utils/cloudinary';
 import {
   View,
   Text,
@@ -47,7 +49,7 @@ const MaterialCard = React.memo(({
     }
   }, [quantity]);
 
-  const imageSource = useMemo(() => ({ uri: image }), [image]);
+  const imageSource = useMemo(() => ({ uri: getOptimizedImageUrl(image, 'card') }), [image]);
 
   const hasDiscount = Number(mrp) > Number(price);
   const computedDiscount = discountPercent || (hasDiscount ? Math.round(((Number(mrp) - Number(price)) / Number(mrp)) * 100) : null);
@@ -119,7 +121,7 @@ const MaterialCard = React.memo(({
 
       {/* ── Image Container with Badges ── */}
       <TouchableOpacity style={styles.imageWrapper} onPress={handleImagePress} activeOpacity={0.92}>
-        <Image source={imageSource} style={styles.image} resizeMode="contain" />
+        <ExpoImage source={imageSource} style={styles.image} contentFit="contain" transition={150} />
 
         {/* Stock badge — top-left (lightweight mint pill, clean typography) */}
         <View style={[styles.stockBadge, { backgroundColor: inStock ? '#DCFCE7' : '#FEE2E2' }]}>

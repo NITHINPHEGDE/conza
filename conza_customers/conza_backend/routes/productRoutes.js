@@ -7,17 +7,18 @@ const {
   getUploadSignature, getMaterialCategories, getRentalCategories,
 } = require('../controllers/productController');
 const { protectSeller } = require('../middleware/sellerAuthMiddleware');
+const { publicReadLimiter } = require('../middleware/rateLimiter');
 
-// Public (customer browsing)
-router.get('/public',      getPublicProducts);
-router.get('/public/:id',  getProductById);
+// Public (customer browsing) protected by publicReadLimiter (Issue #42)
+router.get('/public',      publicReadLimiter, getPublicProducts);
+router.get('/public/:id',  publicReadLimiter, getProductById);
 
 // Public category lists (managed from the admin panel)
-router.get('/categories/materials', getMaterialCategories);
-router.get('/categories/rentals',   getRentalCategories);
+router.get('/categories/materials', publicReadLimiter, getMaterialCategories);
+router.get('/categories/rentals',   publicReadLimiter, getRentalCategories);
 
 // Seller protected
-router.get('/upload-signature', protectSeller, getUploadSignature);  // ← before /:id
+router.get('/upload-signature', protectSeller, getUploadSignature);
 router.get('/',            protectSeller, getMyProducts);
 router.post('/',           protectSeller, createProduct);
 router.put('/:id',         protectSeller, updateProduct);

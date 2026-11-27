@@ -1,5 +1,13 @@
 import { create } from 'zustand';
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
+
+const showAppAlert = (title, message) => {
+  if (Platform.OS === 'web') {
+    window.alert(`${title ? title + ': ' : ''}${message}`);
+  } else {
+    Alert.alert(title, message);
+  }
+};
 import { toggleOnlineAPI } from '../services/workerService';
 import {
   startLocationTracking,
@@ -456,10 +464,18 @@ const usePartnerStore = create((set, get) => ({
     if (!activeJob) return;
 
     try {
-      const coords = await getCurrentCoords();
+      let coords = await getCurrentCoords();
       if (!coords) {
-        Alert.alert('Location Required', 'Please enable location permission to mark yourself as arrived.');
-        return;
+        if (__DEV__) {
+          console.warn('[Store] No GPS coords obtained, falling back to booking coords in DEV');
+          coords = {
+            latitude: activeJob.latitude || 12.9716,
+            longitude: activeJob.longitude || 77.5946,
+          };
+        } else {
+          showAppAlert('Location Required', 'Please enable location permission to mark yourself as arrived.');
+          return;
+        }
       }
 
       // Client-side pre-check so the worker gets instant feedback without
@@ -470,16 +486,19 @@ const usePartnerStore = create((set, get) => ({
           activeJob.latitude, activeJob.longitude
         );
         if (distance > 50) {
-          Alert.alert(
-            'Too Far From Customer',
-            `You're about ${Math.round(distance)}m away from the customer's location. You need to be within 50m to mark yourself as arrived.`
-          );
-          return;
+          const msg = `You're about ${Math.round(distance)}m away from the customer's location. You need to be within 50m to mark yourself as arrived.`;
+          if (__DEV__) {
+            console.warn('[Store DEV]', msg);
+          } else {
+            showAppAlert('Too Far From Customer', msg);
+            return;
+          }
         }
       }
 
+      const jobId = activeJob.id || activeJob._id;
       const { api } = require('../services/apiClient');
-      await api.patch(`/bookings/${activeJob.id}/status`, {
+      await api.patch(`/bookings/${jobId}/status`, {
         status: 'arrived',
         latitude: coords.latitude,
         longitude: coords.longitude,
@@ -487,7 +506,7 @@ const usePartnerStore = create((set, get) => ({
 
       await stopAlertSound();
       stopNativeAlert();
-      cancelLocalAlert(activeJob.id);
+      cancelLocalAlert(jobId);
 
       const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
       set({ jobStatus: 'arrived', checkInTime: timeStr });
@@ -495,7 +514,7 @@ const usePartnerStore = create((set, get) => ({
       await get().fetchRequests();
     } catch (err) {
       console.error('[Store] markArrived failed:', err.message);
-      Alert.alert('Unable to Mark as Arrived', err.message || 'Something went wrong. Please try again.');
+      showAppAlert('Unable to Mark as Arrived', err.message || 'Something went wrong. Please try again.');
     }
   },
 

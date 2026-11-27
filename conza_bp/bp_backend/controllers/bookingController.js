@@ -165,6 +165,17 @@ const acceptAutobookRequest = async (req, res) => {
   }
 };
 
+// ── Valid State Transitions (Issue #48) ──────────────────────────────────
+const VALID_LABOUR_TRANSITIONS = {
+  pending: ['accepted', 'cancelled'],
+  accepted: ['arrived', 'cancelled'],
+  arrived: ['in_progress', 'cancelled'],
+  in_progress: ['awaiting_customer_confirmation', 'completed', 'cancelled'],
+  awaiting_customer_confirmation: ['completed', 'cancelled'],
+  completed: [],
+  cancelled: [],
+};
+
 // ── PATCH /api/bookings/:id/status ───────────────────────────────────────
 const updateBookingStatus = async (req, res) => {
   try {
@@ -185,6 +196,14 @@ const updateBookingStatus = async (req, res) => {
         return res.status(403).json({ success: false, message: 'Not authorized for this booking' });
       }
 
+      const allowedNext = VALID_LABOUR_TRANSITIONS[entry.status] || [];
+      if (!allowedNext.includes(status)) {
+        return res.status(400).json({
+          success: false,
+          message: `Invalid booking state transition from '${entry.status}' to '${status}'`,
+        });
+      }
+
       if (status === 'arrived' && !entry.checkInTime) {
         const { latitude, longitude } = req.body;
         if (latitude === undefined || latitude === null || longitude === undefined || longitude === null) {
@@ -195,7 +214,8 @@ const updateBookingStatus = async (req, res) => {
         }
         if (booking.latitude != null && booking.longitude != null) {
           const distance = getDistanceInMeters(Number(latitude), Number(longitude), booking.latitude, booking.longitude);
-          if (distance > ARRIVAL_RADIUS_METERS) {
+          const isDev = process.env.NODE_ENV !== 'production';
+          if (distance > ARRIVAL_RADIUS_METERS && !isDev) {
             return res.status(403).json({
               success: false,
               message: `You must be within ${ARRIVAL_RADIUS_METERS}m of the customer's location to mark as arrived. You are currently ~${Math.round(distance)}m away.`,
@@ -297,6 +317,14 @@ const updateBookingStatus = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Not authorized for this booking' });
     }
 
+    const allowedNextManual = VALID_LABOUR_TRANSITIONS[booking.status] || [];
+    if (!allowedNextManual.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid booking state transition from '${booking.status}' to '${status}'`,
+      });
+    }
+
     // A manual request can only be accepted while it is still pending — a
     // stale / duplicate accept can never re-fire "accepted" on a booking.
     if (status === 'accepted' && booking.status !== 'pending') {
@@ -319,7 +347,8 @@ const updateBookingStatus = async (req, res) => {
           Number(latitude), Number(longitude),
           booking.latitude, booking.longitude
         );
-        if (distance > ARRIVAL_RADIUS_METERS) {
+        const isDev = process.env.NODE_ENV !== 'production';
+        if (distance > ARRIVAL_RADIUS_METERS && !isDev) {
           return res.status(403).json({
             success: false,
             message: `You must be within ${ARRIVAL_RADIUS_METERS}m of the customer's location to mark as arrived. You are currently ~${Math.round(distance)}m away.`,
@@ -429,19 +458,25 @@ const updateBookingStatus = async (req, res) => {
       try {
         const { getIO } = require('../services/socketService');
         const io = getIO();
-        // Notify customer's personal room (StatusScreen list updates)
-        io.to(`customer_${booking.user}`).emit('booking_updated', {
+        const updatedPayload = {
           customerId: booking.user.toString(),
           operationType: 'update',
           bookingId,
           status,
-        });
-        // Notify booking detail room (BookingTrackingScreen updates)
-        io.to(`booking_${bookingId}`).emit('booking_status_changed', {
+        };
+        const statusChangedPayload = {
           customerId: booking.user.toString(),
           bookingId,
           status,
-        });
+        };
+
+        // Notify local worker sockets
+        io.to(`customer_${booking.user}`).emit('booking_updated', updatedPayload);
+        io.to(`booking_${bookingId}`).emit('booking_status_changed', statusChangedPayload);
+
+        // Relay to customer backend so customer socket receives the event
+        notifyCustomerBackend(`customer_${booking.user}`, 'booking_updated', updatedPayload);
+        notifyCustomerBackend(`booking_${bookingId}`, 'booking_status_changed', statusChangedPayload);
       } catch (err) {
         logger.error({ err }, 'Failed to emit booking status event');
       }

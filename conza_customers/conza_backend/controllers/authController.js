@@ -1,9 +1,10 @@
-const { signToken } = require('../utils/jwt');
+const { signToken, signRefreshToken, verifyRefreshToken } = require('../utils/jwt');
 const User = require('../models/User');
-const { invalidateCache } = require('../utils/cacheHelpers');//
+const { withCache, invalidateCache } = require('../utils/cacheHelpers');
+const { getRedis } = require('../config/redis');
 const fetch = (...args) => import('node-fetch').then(({default: fetch}) => fetch(...args));
 
-const generateToken = (id) => signToken({ id });
+const round3 = (n) => Math.round(parseFloat(n) * 1000) / 1000;
 
 // ── POST /api/auth/signup ──────────────────────────────────────────────────────
 const signup = async (req, res) => {
@@ -39,10 +40,14 @@ const signup = async (req, res) => {
       locationUpdatedAt: (latitude && longitude) ? new Date() : null,
     });
 
+    const token = signToken({ id: user._id });
+    const refreshToken = signRefreshToken({ id: user._id });
+
     res.status(201).json({
       success: true,
       message: 'Account created successfully',
-      token: generateToken(user._id),
+      token,
+      refreshToken,
       user: {
         _id:            user._id,
         fullName:       user.fullName,
@@ -75,9 +80,13 @@ const login = async (req, res) => {
       return res.status(401).json({ success: false, message: 'Invalid credentials' });
     }
 
+    const token = signToken({ id: user._id });
+    const refreshToken = signRefreshToken({ id: user._id });
+
     res.json({
       success: true,
-      token: generateToken(user._id),
+      token,
+      refreshToken,
       user: {
         _id:            user._id,
         fullName:       user.fullName,
@@ -97,29 +106,94 @@ const login = async (req, res) => {
   }
 };
 
+// ── POST /api/auth/refresh ─────────────────────────────────────────────────────
+// Rotates refresh tokens and issues fresh access tokens (Issue #39)
+const refreshToken = async (req, res) => {
+  try {
+    const { refreshToken: tokenInput } = req.body;
+    if (!tokenInput) {
+      return res.status(400).json({ success: false, message: 'Refresh token is required' });
+    }
+
+    const redis = getRedis();
+    try {
+      const isBlacklisted = await redis.get(`blacklist:refresh:${tokenInput}`);
+      if (isBlacklisted) {
+        return res.status(401).json({ success: false, message: 'Refresh token has been revoked' });
+      }
+    } catch (_) {}
+
+    let decoded;
+    try {
+      decoded = verifyRefreshToken(tokenInput);
+    } catch (err) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired refresh token' });
+    }
+
+    const user = await User.findById(decoded.id).select('_id status').lean();
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'User not found' });
+    }
+    if (user.status === 'suspended') {
+      return res.status(403).json({ success: false, message: 'Account is suspended' });
+    }
+
+    // Blacklist old refresh token
+    try {
+      await redis.set(`blacklist:refresh:${tokenInput}`, '1', 'EX', 30 * 86400);
+    } catch (_) {}
+
+    const newAccessToken = signToken({ id: user._id });
+    const newRefreshToken = signRefreshToken({ id: user._id });
+
+    return res.json({
+      success: true,
+      token: newAccessToken,
+      refreshToken: newRefreshToken,
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 // ── GET /api/auth/me ───────────────────────────────────────────────────────────
+// Optimized profile & booking aggregates with short cache (Issue #44)
 const getMe = async (req, res) => {
   try {
-    const Booking = require('../models/Booking');
+    const userId = req.user._id.toString();
+    const cacheKey = `user:me:${userId}`;
 
-    const [user, bookingsCount, activeBookings] = await Promise.all([
-      User.findById(req.user._id)
-        .select('-password')
-        .populate('savedWorkers', 'fullName category rating minCharge profileImage'),
-      Booking.countDocuments({ user: req.user._id, status: 'completed' }),
-      Booking.countDocuments({
-        user: req.user._id,
-        status: { $in: ['pending', 'accepted', 'arrived', 'in_progress'] },
-      }),
-    ]);
+    const data = await withCache(cacheKey, 30, async () => {
+      const Booking = require('../models/Booking');
+
+      const [user, bookingsCount, activeBookings] = await Promise.all([
+        User.findById(userId)
+          .select('-password')
+          .populate('savedWorkers', 'fullName category rating minCharge profileImage')
+          .lean(),
+        Booking.countDocuments({ user: userId, status: 'completed' }),
+        Booking.countDocuments({
+          user: userId,
+          status: { $in: ['pending', 'accepted', 'arrived', 'in_progress'] },
+        }),
+      ]);
+
+      if (!user) return null;
+
+      return {
+        ...user,
+        projectsCompleted: bookingsCount,
+        activeSites:       activeBookings,
+      };
+    });
+
+    if (!data) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
 
     res.json({
       success: true,
-      user: {
-        ...user.toObject(),
-        projectsCompleted: bookingsCount,
-        activeSites:       activeBookings,
-      },
+      user: data,
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -141,6 +215,8 @@ const updateLocation = async (req, res) => {
       locationUpdatedAt: new Date(),
     });
 
+    await invalidateCache(`user:session:${req.user._id}`, `user:me:${req.user._id}`);
+
     res.json({ success: true, message: 'Location updated' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -158,8 +234,8 @@ const updateProfile = async (req, res) => {
       { new: true, runValidators: true }
     ).select('-password');
 
-    // Bust user session cache so next auth request reads updated data
-    await invalidateCache(`user:session:${req.user._id}`);
+    // Bust user session & me caches so next auth request reads updated data
+    await invalidateCache(`user:session:${req.user._id}`, `user:me:${req.user._id}`);
 
     res.json({ success: true, user });
   } catch (err) {
@@ -168,6 +244,7 @@ const updateProfile = async (req, res) => {
 };
 
 // ── GET /api/auth/reverse-geocode ─────────────────────────────────────────────
+// Coordinate-bucketed reverse geocoding with 24h Redis cache (Issue #43)
 const reverseGeocode = async (req, res) => {
   try {
     const { lat, lng } = req.query;
@@ -176,51 +253,77 @@ const reverseGeocode = async (req, res) => {
       return res.status(400).json({ success: false, message: 'lat and lng are required' });
     }
 
-    const apiKey = process.env.MAPPLS_API_KEY;
-    if (!apiKey) {
+    const parsedLat = parseFloat(lat);
+    const parsedLng = parseFloat(lng);
+    if (isNaN(parsedLat) || isNaN(parsedLng)) {
+      return res.status(400).json({ success: false, message: 'Invalid coordinates' });
+    }
+
+    // Coordinate bucket (~110m resolution) avoids duplicate provider queries
+    const bucketLat = round3(parsedLat);
+    const bucketLng = round3(parsedLng);
+    const cacheKey = `geocode:${bucketLat}:${bucketLng}`;
+
+    const cachedResult = await withCache(cacheKey, 86400, async () => {
+      const apiKey = process.env.MAPPLS_API_KEY;
+      if (!apiKey) {
+        return { error: 'API_KEY_MISSING' };
+      }
+
+      const url = `https://apis.mappls.com/advancedmaps/v1/${apiKey}/rev_geocode?lat=${parsedLat}&lng=${parsedLng}&region=IND`;
+      const response = await fetch(url);
+      const data = await response.json();
+
+      if (data.results && data.results.length > 0) {
+        const r = data.results[0];
+
+        const houseNumber = r.houseNumber || '';
+        const houseName   = r.houseName   || '';
+        const street      = r.street      || '';
+        const area        = r.subLocality || r.locality || '';
+        const city        = r.city        || r.district || '';
+        const district    = r.district    || '';
+        const state       = r.state       || '';
+        const pincode     = r.pincode     || '';
+
+        const fullAddress = [houseNumber, houseName, street, area]
+          .filter(Boolean)
+          .join(', ');
+
+        const locationText = [area, city, state].filter(Boolean).join(', ');
+
+        return {
+          found: true,
+          locationText,
+          address: {
+            houseNumber,
+            houseName,
+            street,
+            area,
+            city,
+            district,
+            state,
+            pincode,
+            fullAddress,
+          },
+        };
+      }
+      return { found: false };
+    });
+
+    if (cachedResult?.error === 'API_KEY_MISSING') {
       return res.status(500).json({ success: false, message: 'Mappls API key missing on server' });
     }
 
-    const url = `https://apis.mappls.com/advancedmaps/v1/${apiKey}/rev_geocode?lat=${lat}&lng=${lng}&region=IND`;
-    const response = await fetch(url);
-    const data = await response.json();
-
-    if (data.results && data.results.length > 0) {
-      const r = data.results[0];
-
-      const houseNumber = r.houseNumber || '';
-      const houseName   = r.houseName   || '';
-      const street      = r.street      || '';
-      const area        = r.subLocality || r.locality || '';
-      const city        = r.city        || r.district || '';
-      const district    = r.district    || '';
-      const state       = r.state       || '';
-      const pincode     = r.pincode     || '';
-
-      const fullAddress = [houseNumber, houseName, street, area]
-        .filter(Boolean)
-        .join(', ');
-
-      const locationText = [area, city, state].filter(Boolean).join(', ');
-
-      res.json({
+    if (cachedResult?.found) {
+      return res.json({
         success: true,
-        locationText,
-        address: {
-          houseNumber,
-          houseName,
-          street,
-          area,
-          city,
-          district,
-          state,
-          pincode,
-          fullAddress,
-        },
+        locationText: cachedResult.locationText,
+        address: cachedResult.address,
       });
-    } else {
-      res.status(404).json({ success: false, message: 'Address not found' });
     }
+
+    return res.status(404).json({ success: false, message: 'Address not found' });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
@@ -272,8 +375,7 @@ const addSavedAddress = async (req, res) => {
       { new: true, runValidators: true }
     ).select('savedAddresses');
 
-    // Bust session cache so getMe returns fresh addresses
-    await invalidateCache(`user:session:${req.user._id}`);
+    await invalidateCache(`user:session:${req.user._id}`, `user:me:${req.user._id}`);
 
     const newAddress = user.savedAddresses[user.savedAddresses.length - 1];
     res.status(201).json({ success: true, address: newAddress, addresses: user.savedAddresses });
@@ -317,7 +419,7 @@ const updateSavedAddress = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Address not found' });
     }
 
-    await invalidateCache(`user:session:${req.user._id}`);
+    await invalidateCache(`user:session:${req.user._id}`, `user:me:${req.user._id}`);
 
     res.json({ success: true, addresses: user.savedAddresses });
   } catch (err) {
@@ -336,7 +438,7 @@ const deleteSavedAddress = async (req, res) => {
       { new: true }
     ).select('savedAddresses');
 
-    await invalidateCache(`user:session:${req.user._id}`);
+    await invalidateCache(`user:session:${req.user._id}`, `user:me:${req.user._id}`);
 
     res.json({ success: true, addresses: user.savedAddresses });
   } catch (err) {
@@ -347,6 +449,7 @@ const deleteSavedAddress = async (req, res) => {
 module.exports = {
   signup,
   login,
+  refreshToken,
   getMe,
   updateLocation,
   updateProfile,

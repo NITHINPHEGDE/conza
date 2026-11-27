@@ -152,7 +152,7 @@ const bookingSchema = new mongoose.Schema(
     },
 
     bookingGroupId: { type: String, default: null },
-    idempotencyKey: { type: String, default: null, sparse: true, index: true },
+    idempotencyKey: { type: String, default: null },
     idempotencyHash: { type: String, default: null },
   },
   { timestamps: true }

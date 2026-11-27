@@ -2,7 +2,7 @@ const { verifyToken, decodeToken } = require('../utils/jwt');
 const User         = require('../models/User');
 const { getRedis } = require('../config/redis');
 
-const USER_CACHE_TTL = 60; // 1 minute (kept short so admin suspend/delete actions take effect quickly)
+const USER_CACHE_TTL = 60; // 1 minute
 
 const protect = async (req, res, next) => {
   let token;
@@ -16,24 +16,33 @@ const protect = async (req, res, next) => {
   try {
     const decoded = verifyToken(token);
     const redis   = getRedis();
-
-    // ── Blacklist check ────────────────────────────────────────────────────
-    try {
-      const revoked = await redis.get(`blacklist:${token}`);
-      if (revoked) {
-        return res.status(401).json({ success: false, message: 'Token has been revoked' });
-      }
-    } catch (_) {}
-
-    // ── Cache-aside: skip DB if user already cached ────────────────────────
     const cacheKey = `user:session:${decoded.id}`;
+
+    // ── Pipeline: Blacklist check + Cache-aside in one single Redis roundtrip (Issue #38) ──
+    let isRevoked = false;
+    let cachedUser = null;
+
     try {
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        req.user = JSON.parse(cached);
-        return next();
+      const pipeline = redis.pipeline();
+      pipeline.get(`blacklist:${token}`);
+      pipeline.get(cacheKey);
+      const results = await pipeline.exec();
+      if (results && results.length >= 2) {
+        isRevoked = results[0][1] !== null;
+        cachedUser = results[1][1];
       }
-    } catch (_) {}
+    } catch (_) {
+      // Redis down — fall through to database lookup
+    }
+
+    if (isRevoked) {
+      return res.status(401).json({ success: false, message: 'Token has been revoked' });
+    }
+
+    if (cachedUser) {
+      req.user = JSON.parse(cachedUser);
+      return next();
+    }
 
     // ── DB lookup (only on cache miss) ─────────────────────────────────────
     req.user = await User.findById(decoded.id).select('-password').lean();
@@ -41,7 +50,7 @@ const protect = async (req, res, next) => {
       return res.status(401).json({ success: false, message: 'User not found' });
     }
 
-    // Store in Redis for next requests
+    // Store in Redis for subsequent requests
     try {
       await redis.set(cacheKey, JSON.stringify(req.user), 'EX', USER_CACHE_TTL);
     } catch (_) {}
@@ -59,16 +68,15 @@ const revokeToken = async (token) => {
     if (ttlSeconds > 0) {
       const redis = getRedis();
       await redis.set(`blacklist:${token}`, '1', 'EX', ttlSeconds);
-      // Also bust the user cache so logout is instant
-      if (decoded?.id) await redis.del(`user:session:${decoded.id}`);
+      if (decoded?.id) {
+        await redis.del(`user:session:${decoded.id}`);
+        await redis.del(`user:me:${decoded.id}`);
+      }
     }
   } catch (_) {}
 };
 
 // ── Blocks suspended accounts from performing any action ────────────────────
-// Apply this AFTER `protect` on every route except auth/me (so a suspended
-// user can still fetch their profile and learn they are suspended), login,
-// and signup. Returns a stable error code the mobile app checks for.
 const checkSuspended = (req, res, next) => {
   if (req.user && req.user.status === 'suspended') {
     return res.status(403).json({

@@ -61,7 +61,8 @@ const sellerOrderSchema = new mongoose.Schema(
 
     // Multi-seller checkout grouping ID
     orderGroupId:   { type: String, default: null, index: true },
-    idempotencyKey: { type: String, default: null, sparse: true, index: true },
+    idempotencyKey: { type: String, default: null },
+    idempotencyHash:{ type: String, default: null },
     stockRestored:  { type: Boolean, default: false },
   },
   { timestamps: true }
@@ -81,10 +82,14 @@ sellerOrderSchema.index({ customer: 1, createdAt: -1 });
 
 // Multi-order atomic checkout indexes
 sellerOrderSchema.index({ orderGroupId: 1 });
-sellerOrderSchema.index({ customer: 1, idempotencyKey: 1 });
 
-// base
+// Compound unique partial index for reliable idempotency per customer (Issue #47, Issue #50)
+sellerOrderSchema.index(
+  { customer: 1, idempotencyKey: 1 },
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string' } } }
+);
+
+// Base seller order history
 sellerOrderSchema.index({ seller: 1, createdAt: -1 });
-sellerOrderSchema.index({ customer: 1 });
 
 module.exports = mongoose.model('SellerOrder', sellerOrderSchema);

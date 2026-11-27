@@ -1,4 +1,6 @@
 import React, { useCallback, useMemo, useState } from 'react';
+import { Image as ExpoImage } from 'expo-image';
+import { getOptimizedImageUrl } from '../utils/cloudinary';
 import { View, Text, Image, TouchableOpacity, StyleSheet, TextInput } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
@@ -50,7 +52,7 @@ const RentalCard = React.memo(({ item, onPress, onAddToCart }) => {
     setTimeout(() => setAdded(false), 1800);
   }, [onAddToCart, item, localQty]);
 
-  const imageSource = useMemo(() => ({ uri: item.image }), [item.image]);
+  const imageSource = useMemo(() => ({ uri: getOptimizedImageUrl(item.image, 'card') }), [item.image]);
 
   const hasDiscount = Number(item.mrp) > Number(item.pricePerDay);
   const computedDiscount = item.discountPercent || (hasDiscount ? Math.round(((Number(item.mrp) - Number(item.pricePerDay)) / Number(item.mrp)) * 100) : null);
@@ -60,7 +62,7 @@ const RentalCard = React.memo(({ item, onPress, onAddToCart }) => {
 
       {/* ── Image with badges ── */}
       <View style={styles.imageWrapper}>
-        <Image source={imageSource} style={styles.image} resizeMode="contain" />
+        <ExpoImage source={imageSource} style={styles.image} contentFit="contain" transition={150} />
 
         {/* Availability badge — top left (lightweight mint pill) */}
         <View style={[styles.availBadge, { backgroundColor: item.available ? '#DCFCE7' : '#FEE2E2' }]}>

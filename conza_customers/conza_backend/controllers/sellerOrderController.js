@@ -637,6 +637,25 @@ const getOrderById = async (req, res) => {
 };
 
 // ── SELLER: PATCH /api/seller/orders/:id/status ──────────────────────────
+// Valid Seller Order State Transitions (Issue #48)
+const VALID_ORDER_TRANSITIONS = {
+  material: {
+    new: ['accepted', 'cancelled'],
+    accepted: ['out_for_delivery', 'cancelled'],
+    out_for_delivery: ['delivered', 'cancelled'],
+    delivered: [],
+    cancelled: [],
+  },
+  rental: {
+    new: ['accepted', 'cancelled'],
+    accepted: ['active', 'cancelled'],
+    active: ['returned', 'overdue', 'cancelled'],
+    overdue: ['returned', 'cancelled'],
+    returned: [],
+    cancelled: [],
+  },
+};
+
 const updateOrderStatus = async (req, res) => {
   try {
     const { status } = req.body;
@@ -644,6 +663,14 @@ const updateOrderStatus = async (req, res) => {
 
     const order = await SellerOrder.findOne({ _id: req.params.id, seller: req.seller._id });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+
+    const allowedNext = VALID_ORDER_TRANSITIONS[order.orderType]?.[order.status] || [];
+    if (!allowedNext.includes(status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Invalid order state transition from '${order.status}' to '${status}' for ${order.orderType} order`,
+      });
+    }
 
     const prevStatus = order.status;
     order.status = status;

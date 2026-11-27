@@ -1,7 +1,7 @@
 // Quick script to clear all worker-related Redis cache keys
 // Run: node clear_worker_cache.js  (from conza_customers/conza_backend)
 const Redis = require('ioredis');
-const REDIS_URL = 'rediss://default:gQAAAAAAAYMvAAIgcDFjODY4NmM1NTM0YjQ0OTE1YjhjZmIyMWI1NTQ2Y2JiNw@merry-mouse-99119.upstash.io:6379';
+const REDIS_URL = 'rediss://default:gQAAAAAAA2ZrAAIgcDIzZWNmNThhZTZlNWI0YjhhOTBmMDNmMzY5ODhjOGZmMQ@allowed-martin-222827.upstash.io:6379';
 
 const redis = new Redis(REDIS_URL, { tls: {} });
 

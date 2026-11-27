@@ -4,6 +4,7 @@ import {
   Text,
   StyleSheet,
   ScrollView,
+  FlatList,
   TouchableOpacity,
   TextInput,
   RefreshControl,
@@ -607,31 +608,34 @@ const StatusScreen = ({ navigation }) => {
         </View>
       </View>
 
-      {/* Scrollable Booking List */}
-      <ScrollView
+      {/* Virtualized Booking List (Issue #33) */}
+      <FlatList
+        data={displayList}
+        keyExtractor={(item) => item._id || item.id}
+        renderItem={({ item }) => (
+          <BookingCard
+            item={item}
+            onViewDetails={handleViewItem}
+            onAddToProject={handleOpenAddToProject}
+          />
+        )}
         contentContainerStyle={styles.listContent}
         refreshControl={
           <RefreshControl refreshing={isLoading} onRefresh={onRefresh} colors={['#D97706']} tintColor="#D97706" />
         }
         showsVerticalScrollIndicator={false}
-      >
-        {displayList.length === 0 ? (
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={5}
+        removeClippedSubviews={true}
+        ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <MaterialCommunityIcons name="clipboard-text-search-outline" size={48} color="#94A3B8" style={{ marginBottom: 12 }} />
             <Text style={styles.emptyTitle}>No bookings found</Text>
             <Text style={styles.emptySubtitle}>Try changing your search query or status filter</Text>
           </View>
-        ) : (
-          displayList.map((item) => (
-            <BookingCard
-              key={item._id}
-              item={item}
-              onViewDetails={handleViewItem}
-              onAddToProject={handleOpenAddToProject}
-            />
-          ))
-        )}
-      </ScrollView>
+        }
+      />
 
       {/* Filter Modal */}
       <Modal visible={showFilterModal} transparent animationType="fade" onRequestClose={() => setShowFilterModal(false)}>

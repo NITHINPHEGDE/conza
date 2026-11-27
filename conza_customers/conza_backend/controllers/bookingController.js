@@ -494,6 +494,19 @@ const createBooking = async (req, res) => {
       notes, description, isImmediate
     } = req.body;
 
+    const idempotencyKey =
+      req.headers['idempotency-key'] ||
+      req.headers['x-idempotency-key'] ||
+      req.body.idempotencyKey ||
+      null;
+
+    if (idempotencyKey) {
+      const existing = await Booking.findOne({ user: req.user._id, idempotencyKey }).lean();
+      if (existing) {
+        return res.status(200).json({ success: true, booking: existing, idempotentReplay: true });
+      }
+    }
+
     if (!bookingType || !city || !pincode) {
       return res.status(400).json({ success: false, message: 'Missing required booking fields' });
     }
@@ -646,6 +659,7 @@ const createBooking = async (req, res) => {
             isImmediate:      isImmediate !== undefined ? isImmediate : true,
             notes:          notes           || '',
             description:    description     || '',
+            idempotencyKey: idempotencyKey  || null,
           },
         ],
         { session: txSession }
@@ -655,6 +669,12 @@ const createBooking = async (req, res) => {
       await txSession.commitTransaction();
     } catch (txErr) {
       await txSession.abortTransaction();
+      if (txErr.code === 11000 && idempotencyKey) {
+        const replay = await Booking.findOne({ user: req.user._id, idempotencyKey }).lean();
+        if (replay) {
+          return res.status(200).json({ success: true, booking: replay, idempotentReplay: true });
+        }
+      }
       throw txErr;
     } finally {
       txSession.endSession();
@@ -1501,6 +1521,13 @@ const cancelBooking = async (req, res) => {
     const booking = await Booking.findOne({ _id: req.params.id, user: req.user._id });
     if (!booking) {
       return res.status(404).json({ success: false, message: 'Booking not found' });
+    }
+
+    if (['completed', 'cancelled'].includes(booking.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Cannot cancel a booking that is already ${booking.status}`,
+      });
     }
 
     // ── AUTOBOOK: "cancel" stops the search, it doesn't cancel workers who

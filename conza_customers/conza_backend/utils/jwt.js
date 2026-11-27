@@ -10,6 +10,8 @@
 const jwt = require('jsonwebtoken');
 const config = require('../config/env');
 
+const REFRESH_SECRET_SALT = '_refresh_secret';
+
 /**
  * Sign an access token using the authoritative JWT secret.
  *
@@ -26,7 +28,23 @@ const signToken = (payload, options = {}) => {
 };
 
 /**
- * Verify a token against the authoritative JWT secret, or optionally an allowed alternate secret (e.g. for cross-backend sockets).
+ * Sign a refresh token (Issue #39).
+ *
+ * @param {object} payload
+ * @param {object} [options]
+ * @returns {string} Signed refresh JWT
+ */
+const signRefreshToken = (payload, options = {}) => {
+  const opts = {
+    expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '30d',
+    ...options,
+  };
+  const refreshSecret = (config.jwt.secret || '') + REFRESH_SECRET_SALT;
+  return jwt.sign(payload, refreshSecret, opts);
+};
+
+/**
+ * Verify an access token.
  *
  * @param {string} token
  * @param {string} [secretOverride] - Alternate validated secret
@@ -35,6 +53,17 @@ const signToken = (payload, options = {}) => {
 const verifyToken = (token, secretOverride = null) => {
   const secret = secretOverride || config.jwt.secret;
   return jwt.verify(token, secret);
+};
+
+/**
+ * Verify a refresh token (Issue #39).
+ *
+ * @param {string} token
+ * @returns {object} Decoded token payload
+ */
+const verifyRefreshToken = (token) => {
+  const refreshSecret = (config.jwt.secret || '') + REFRESH_SECRET_SALT;
+  return jwt.verify(token, refreshSecret);
 };
 
 /**
@@ -49,6 +78,8 @@ const decodeToken = (token) => {
 
 module.exports = {
   signToken,
+  signRefreshToken,
   verifyToken,
+  verifyRefreshToken,
   decodeToken,
 };

@@ -1,14 +1,13 @@
 // conza_backend/controllers/workerController.js
 const Worker             = require('../models/Worker');
 const ServiceCategory    = require('../models/ServiceCategory');
-const { withCache }      = require('../utils/cacheHelpers');
+const { withCache, withSWR } = require('../utils/cacheHelpers');
+const { getRedis }       = require('../config/redis');
 
 // ── Coordinate rounding helper (groups nearby users into same bucket) ─────────
 const round3 = (n) => Math.round(parseFloat(n) * 1000) / 1000;
 
 // ── Distance (km) → ETA (minutes) helper ───────────────────────────────────
-// Base rate: 1.5 minutes per km, plus an extra 3 minutes for every full 5km
-// travelled (accounts for traffic/stops on longer trips).
 const kmToMinutes = (km) => {
   if (km === null || km === undefined || isNaN(km)) return null;
   const base  = km * 1.5;
@@ -16,18 +15,10 @@ const kmToMinutes = (km) => {
   return Math.max(1, Math.round(base + extra));
 };
 
-// Category names must match tolerantly (case/whitespace) — the app sends
-// whatever string it has on hand, and it must still match the worker's
-// stored category even if casing or stray spaces differ slightly.
 const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const categoryMatcher = (category) =>
   category ? { $regex: `^${escapeRegex(category.trim())}$`, $options: 'i' } : undefined;
 
-// A worker can belong to several categories, each with its own admin-set
-// pricing. Whenever we're returning workers for a SPECIFIC category context
-// (the category being browsed / searched), we must resolve pricing from
-// that worker's matching entry in `categories[]` — never a flat top-level
-// rate, since it no longer exists.
 const pickCategoryEntry = (worker, categoryName) => {
   const list = worker.categories || [];
   if (!categoryName) {
@@ -62,11 +53,13 @@ const pickCategoryEntry = (worker, categoryName) => {
 };
 
 // ── GET /api/workers/nearby ────────────────────────────────────────────────────
+// Ephemeral presence check via Redis heartbeat (Issue #29)
+// GeoJSON coordinate matching (Issue #28)
+// Short cache strategy (Issue #27)
 const getNearbyWorkers = async (req, res) => {
   try {
     const { category, lat, lng, debug } = req.query;
 
-    // ── DIAGNOSTIC MODE — gated to development/test environments only ──────
     const isDev = process.env.NODE_ENV === 'development' || process.env.NODE_ENV === 'test';
     if (debug && isDev) {
       const query = {};
@@ -79,8 +72,6 @@ const getNearbyWorkers = async (req, res) => {
       const workers = await Worker.find(query).lean();
       const serviceCategories = await ServiceCategory.find({ active: true }).select('name radius').lean();
 
-      // Build both maps so we can show what the lookup would find
-      const radiusMapExact = serviceCategories.reduce((acc, sc) => { acc[sc.name] = sc.radius; return acc; }, {});
       const radiusMapLower = serviceCategories.reduce((acc, sc) => { acc[sc.name.toLowerCase().trim()] = sc.radius; return acc; }, {});
 
       const parsedLat = lat ? parseFloat(lat) : null;
@@ -98,14 +89,7 @@ const getNearbyWorkers = async (req, res) => {
         const entry = pickCategoryEntry(w, category);
         const wCategoryName = entry?.name || '';
         const key = wCategoryName.toLowerCase().trim();
-        const maxKmExact = radiusMapExact[wCategoryName];
         const maxKmLower = radiusMapLower[key];
-
-        if (maxKmLower === undefined) {
-          reasons.push(`NO ServiceCategory radius for "${wCategoryName}" (exact lookup=${maxKmExact}, lower lookup=${maxKmLower})`);
-        } else if (maxKmLower === 0 || maxKmLower === null) {
-          reasons.push(`ServiceCategory radius is ${maxKmLower} — must be > 0`);
-        }
 
         let distKm = null;
         if (parsedLat !== null && parsedLng !== null && !(wLng === 0 && wLat === 0) && maxKmLower > 0) {
@@ -138,7 +122,6 @@ const getNearbyWorkers = async (req, res) => {
       });
     }
 
-    // ── Input coordinate and radius validation ──────────────────────────────
     const hasLat = lat !== undefined && lat !== null && String(lat).trim() !== '';
     const hasLng = lng !== undefined && lng !== null && String(lng).trim() !== '';
 
@@ -159,13 +142,10 @@ const getNearbyWorkers = async (req, res) => {
       if (isNaN(parsedRadius) || parsedRadius <= 0) {
         return res.status(400).json({ success: false, message: 'Radius must be a positive number.' });
       }
-      // Server-controlled ceiling: max 100km (100,000 meters)
       clientRadiusMeters = Math.min(parsedRadius, 100000);
     }
 
-    // ── Fallback when coordinates are omitted ───────────────────────────────
-    // Preserves UI compatibility for clients without location permissions,
-    // while preventing unbounded memory consumption by capping at 50 results.
+    // Fallback when coordinates are omitted
     if (!hasLat || !hasLng) {
       const safeQuery = {
         isAvailable: { $ne: false },
@@ -183,12 +163,32 @@ const getNearbyWorkers = async (req, res) => {
         .sort({ rating: -1, totalJobs: -1 })
         .limit(FALLBACK_LIMIT)
         .select(
-          'fullName username profileImage categories category minCharge baseCharge perDayCharge skills locationText experience bio isOnline rating totalJobs memberSince location'
+          'fullName username profileImage categories category minCharge baseCharge perDayCharge skills locationText experience bio isOnline lastLocationAt rating totalJobs memberSince location'
         )
         .lean();
 
+      // Check ephemeral online status in Redis (Issue #29)
+      const redis = getRedis();
+      const onlineMap = new Map();
+      try {
+        const p = redis.pipeline();
+        for (const w of workers) {
+          p.get(`worker:heartbeat:${w._id.toString()}`);
+        }
+        const hb = await p.exec();
+        for (let i = 0; i < workers.length; i++) {
+          onlineMap.set(workers[i]._id.toString(), hb[i]?.[1] !== null);
+        }
+      } catch (_) {
+        for (const w of workers) {
+          const lastPingMs = w.lastLocationAt ? Date.now() - new Date(w.lastLocationAt).getTime() : Infinity;
+          onlineMap.set(w._id.toString(), Boolean(w.isOnline && lastPingMs < 300000));
+        }
+      }
+
       const mapped = workers.map((w) => {
         const entry = pickCategoryEntry(w, category);
+        const isOnline = onlineMap.get(w._id.toString()) ?? false;
         return {
           id:           w._id,
           _id:          w._id,
@@ -205,8 +205,8 @@ const getNearbyWorkers = async (req, res) => {
           totalJobs:    w.totalJobs,
           distance:     w.locationText || 'Nearby',
           distanceKm:   null,
-          available:    true,
-          isOnline:     true,
+          available:    w.isAvailable !== false && isOnline,
+          isOnline,
           bio:          w.bio,
           experience:   w.experience,
           locationText: w.locationText,
@@ -229,38 +229,97 @@ const getNearbyWorkers = async (req, res) => {
       isVerified:  true,
     };
 
-    // ── Case A: Category is specified ───────────────────────────────────────
-    // Consolidates to 1 ServiceCategory query + 1 Worker query
-    if (category) {
-      const serviceCategory = await ServiceCategory.findOne({
-        active: true,
-        name: categoryMatcher(category),
-      }).select('name radius').lean();
+    const cacheKey = `workers:nearby:${round3(userLat)}:${round3(userLng)}:${category || 'all'}:${clientRadiusMeters || 'def'}`;
+    const TTL = 10; // 10s short cache for live workers (Issue #27)
 
-      if (!serviceCategory) {
-        return res.json({ success: true, count: 0, workers: [] });
+    const findNearbyWorkers = async () => {
+      let candidateWorkers = [];
+      let radiusMap = {};
+
+      if (category) {
+        const serviceCategory = await ServiceCategory.findOne({
+          active: true,
+          name: categoryMatcher(category),
+        }).select('name radius').lean();
+
+        if (!serviceCategory) return [];
+
+        const scName = serviceCategory.name;
+        const radiusKm = serviceCategory.radius || (clientRadiusMeters ? clientRadiusMeters / 1000 : 5);
+        const radiusRadians = radiusKm / EARTH_RADIUS_KM;
+
+        candidateWorkers = await Worker.find({
+          ...baseFilter,
+          $or: [
+            { 'categories.name': categoryMatcher(scName) },
+            { category: categoryMatcher(scName) },
+          ],
+          location: {
+            $geoWithin: {
+              $centerSphere: [[userLng, userLat], radiusRadians],
+            },
+          },
+        }).select(
+          'fullName username profileImage categories category minCharge baseCharge perDayCharge skills locationText experience bio isOnline lastLocationAt rating totalJobs memberSince location'
+        ).lean();
+
+        radiusMap[scName.toLowerCase()] = radiusKm;
+      } else {
+        const serviceCategories = await ServiceCategory.find({ active: true }).select('name radius').lean();
+        if (!serviceCategories.length) return [];
+
+        const maxRadiusKm = Math.max(
+          ...serviceCategories.map((sc) => sc.radius || 0),
+          clientRadiusMeters ? clientRadiusMeters / 1000 : 5
+        );
+        if (!maxRadiusKm || maxRadiusKm <= 0) return [];
+
+        serviceCategories.forEach((sc) => {
+          if (sc.name) radiusMap[sc.name.trim().toLowerCase()] = sc.radius || 5;
+        });
+
+        const activeCategoryNames = serviceCategories.map((sc) => sc.name.trim());
+        const activeRegexes = activeCategoryNames.map((name) => new RegExp(`^${escapeRegex(name)}$`, 'i'));
+
+        candidateWorkers = await Worker.find({
+          ...baseFilter,
+          $or: [
+            { 'categories.name': { $in: activeRegexes } },
+            { category: { $in: activeRegexes } },
+          ],
+          location: {
+            $geoWithin: {
+              $centerSphere: [[userLng, userLat], maxRadiusKm / EARTH_RADIUS_KM],
+            },
+          },
+        }).select(
+          'fullName username profileImage categories category minCharge baseCharge perDayCharge skills locationText experience bio isOnline lastLocationAt rating totalJobs memberSince location'
+        ).lean();
       }
 
-      const scName = serviceCategory.name;
-      const radiusKm = serviceCategory.radius || (clientRadiusMeters ? clientRadiusMeters / 1000 : 5);
-      const radiusRadians = radiusKm / EARTH_RADIUS_KM;
+      if (!candidateWorkers.length) return [];
 
-      const workers = await Worker.find({
-        ...baseFilter,
-        $or: [
-          { 'categories.name': categoryMatcher(scName) },
-          { category: categoryMatcher(scName) },
-        ],
-        location: {
-          $geoWithin: {
-            $centerSphere: [[userLng, userLat], radiusRadians],
-          },
-        },
-      }).select(
-        'fullName username profileImage categories category minCharge baseCharge perDayCharge skills locationText experience bio isOnline rating totalJobs memberSince location'
-      ).lean();
+      // Check online presence via Redis heartbeat (Issue #29)
+      const redis = getRedis();
+      const onlineMap = new Map();
+      try {
+        const p = redis.pipeline();
+        for (const w of candidateWorkers) {
+          p.get(`worker:heartbeat:${w._id.toString()}`);
+        }
+        const hb = await p.exec();
+        for (let i = 0; i < candidateWorkers.length; i++) {
+          onlineMap.set(candidateWorkers[i]._id.toString(), hb[i]?.[1] !== null);
+        }
+      } catch (_) {
+        for (const w of candidateWorkers) {
+          const lastPingMs = w.lastLocationAt ? Date.now() - new Date(w.lastLocationAt).getTime() : Infinity;
+          onlineMap.set(w._id.toString(), Boolean(w.isOnline && lastPingMs < 300000));
+        }
+      }
 
-      const workersWithDistance = workers.map((w) => {
+      const results = [];
+      for (const w of candidateWorkers) {
         const [wLng, wLat] = w.location?.coordinates || [0, 0];
         const dLat   = ((wLat - userLat) * Math.PI) / 180;
         const dLng   = ((wLng - userLng) * Math.PI) / 180;
@@ -270,143 +329,45 @@ const getNearbyWorkers = async (req, res) => {
             Math.cos((wLat * Math.PI) / 180) *
             Math.sin(dLng / 2) ** 2;
         const distKm = parseFloat((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
-        const entry = pickCategoryEntry(w, scName);
-        return {
-          id:           w._id,
-          _id:          w._id,
-          name:         w.fullName,
-          initials:     w.fullName.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
-          category:     entry?.name || scName,
-          categories:   (w.categories || []).map((c) => c.name),
-          skills:       w.skills,
-          pricePerDay:  entry?.minCharge || 0,
-          minCharge:    entry?.minCharge || 0,
-          baseCharge:   entry?.baseCharge || 0,
-          perDayCharge: entry?.perDayCharge || 0,
-          rating:       w.rating,
-          totalJobs:    w.totalJobs,
-          distance:     `${kmToMinutes(distKm)} min away`,
-          distanceKm:   distKm,
-          available:    true,
-          isOnline:     true,
-          bio:          w.bio,
-          experience:   w.experience,
-          locationText: w.locationText,
-          memberSince:  w.memberSince,
-          profileImage: w.profileImage,
-        };
-      }).filter((w) => w.distanceKm <= radiusKm);
 
-      workersWithDistance.sort((a, b) => a.distanceKm - b.distanceKm);
-      return res.json({ success: true, count: workersWithDistance.length, workers: workersWithDistance });
-    }
+        const entry = pickCategoryEntry(w, category);
+        const catName = entry?.name || category || '';
+        const allowedRadius = radiusMap[catName.toLowerCase()] || 10;
 
-    // ── Case B: Category is omitted ─────────────────────────────────────────
-    // Replaces the N+1 query loop with a single max-radius Worker query,
-    // then enforces category-specific radii in-memory without duplicate worker entries.
-    const serviceCategories = await ServiceCategory.find({ active: true }).select('name radius').lean();
-    if (!serviceCategories.length) {
-      return res.json({ success: true, count: 0, workers: [] });
-    }
-
-    const maxRadiusKm = Math.max(
-      ...serviceCategories.map((sc) => sc.radius || 0),
-      clientRadiusMeters ? clientRadiusMeters / 1000 : 5
-    );
-    if (!maxRadiusKm || maxRadiusKm <= 0) {
-      return res.json({ success: true, count: 0, workers: [] });
-    }
-    const maxRadiusRadians = maxRadiusKm / EARTH_RADIUS_KM;
-
-    const categoryMap = new Map();
-    const activeCategoryNames = [];
-    for (const sc of serviceCategories) {
-      if (sc.name) {
-        const trimmed = sc.name.trim();
-        categoryMap.set(trimmed.toLowerCase(), { name: trimmed, radius: sc.radius || 5 });
-        activeCategoryNames.push(trimmed);
-      }
-    }
-
-    const activeRegexes = activeCategoryNames.map((name) => new RegExp(`^${escapeRegex(name)}$`, 'i'));
-
-    const workers = await Worker.find({
-      ...baseFilter,
-      $or: [
-        { 'categories.name': { $in: activeRegexes } },
-        { category: { $in: activeRegexes } },
-      ],
-      location: {
-        $geoWithin: {
-          $centerSphere: [[userLng, userLat], maxRadiusRadians],
-        },
-      },
-    }).select(
-      'fullName username profileImage categories category minCharge baseCharge perDayCharge skills locationText experience bio isOnline rating totalJobs memberSince location'
-    ).lean();
-
-    const workersWithDistance = [];
-    for (const w of workers) {
-      const [wLng, wLat] = w.location?.coordinates || [0, 0];
-      const dLat   = ((wLat - userLat) * Math.PI) / 180;
-      const dLng   = ((wLng - userLng) * Math.PI) / 180;
-      const a      =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos((userLat * Math.PI) / 180) *
-          Math.cos((wLat * Math.PI) / 180) *
-          Math.sin(dLng / 2) ** 2;
-      const distKm = parseFloat((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
-
-      // Resolve primary matching category whose service radius encompasses this worker
-      let matchedCategoryName = null;
-      const workerCatList = w.categories || [];
-      for (const c of workerCatList) {
-        const catName = (c.name || '').trim();
-        const scInfo = categoryMap.get(catName.toLowerCase());
-        if (scInfo && distKm <= scInfo.radius) {
-          matchedCategoryName = scInfo.name;
-          break;
-        }
-      }
-      if (!matchedCategoryName && w.category) {
-        const catName = w.category.trim();
-        const scInfo = categoryMap.get(catName.toLowerCase());
-        if (scInfo && distKm <= scInfo.radius) {
-          matchedCategoryName = scInfo.name;
+        if (distKm <= allowedRadius) {
+          const isOnline = onlineMap.get(w._id.toString()) ?? false;
+          results.push({
+            id:           w._id,
+            _id:          w._id,
+            name:         w.fullName,
+            initials:     w.fullName.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
+            category:     catName,
+            categories:   (w.categories || []).map((c) => c.name),
+            skills:       w.skills,
+            pricePerDay:  entry?.minCharge || 0,
+            minCharge:    entry?.minCharge || 0,
+            baseCharge:   entry?.baseCharge || 0,
+            perDayCharge: entry?.perDayCharge || 0,
+            rating:       w.rating,
+            totalJobs:    w.totalJobs,
+            distance:     `${kmToMinutes(distKm)} min away`,
+            distanceKm:   distKm,
+            available:    w.isAvailable !== false && isOnline,
+            isOnline,
+            bio:          w.bio,
+            experience:   w.experience,
+            locationText: w.locationText,
+            memberSince:  w.memberSince,
+            profileImage: w.profileImage,
+          });
         }
       }
 
-      // If the worker is outside the service radius of ALL their categories, exclude them
-      if (!matchedCategoryName) continue;
+      results.sort((a, b) => a.distanceKm - b.distanceKm);
+      return results;
+    };
 
-      const entry = pickCategoryEntry(w, matchedCategoryName);
-      workersWithDistance.push({
-        id:           w._id,
-        _id:          w._id,
-        name:         w.fullName,
-        initials:     w.fullName.split(' ').map((n) => n[0]).join('').substring(0, 2).toUpperCase(),
-        category:     entry?.name || matchedCategoryName,
-        categories:   (w.categories || []).map((c) => c.name),
-        skills:       w.skills,
-        pricePerDay:  entry?.minCharge || 0,
-        minCharge:    entry?.minCharge || 0,
-        baseCharge:   entry?.baseCharge || 0,
-        perDayCharge: entry?.perDayCharge || 0,
-        rating:       w.rating,
-        totalJobs:    w.totalJobs,
-        distance:     `${kmToMinutes(distKm)} min away`,
-        distanceKm:   distKm,
-        available:    true,
-        isOnline:     true,
-        bio:          w.bio,
-        experience:   w.experience,
-        locationText: w.locationText,
-        memberSince:  w.memberSince,
-        profileImage: w.profileImage,
-      });
-    }
-
-    workersWithDistance.sort((a, b) => a.distanceKm - b.distanceKm);
+    const workersWithDistance = await withCache(cacheKey, TTL, findNearbyWorkers);
     return res.json({ success: true, count: workersWithDistance.length, workers: workersWithDistance });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
@@ -425,17 +386,14 @@ const getCategories = async (req, res) => {
       const rLat     = round3(parsedLat);
       const rLng     = round3(parsedLng);
       const cacheKey = `workers:categories:${rLat}:${rLng}`;
-      const TTL      = 10;
+      const TTL      = 15;
 
       const categories = await withCache(cacheKey, TTL, async () => {
-        // Fetch all active service categories first
         const serviceCategories = await ServiceCategory.find({ active: true })
           .select('name image radius description workers')
           .sort({ name: 1 })
           .lean();
 
-        // Use $geoWithin/$centerSphere per category so MongoDB's 2dsphere
-        // index does the radius filtering — no full worker scan in JS.
         const EARTH_RADIUS_KM = 6371;
         const baseFilter = {
           isAvailable: { $ne: false },
@@ -482,20 +440,22 @@ const getCategories = async (req, res) => {
       return res.json({ success: true, categories });
     }
 
-    const serviceCategories = await ServiceCategory.find({ active: true })
-      .select('name image description workers')
-      .sort({ name: 1 })
-      .lean();
+    const categories = await withSWR('categories:services:all', 300, 600, async () => {
+      const serviceCategories = await ServiceCategory.find({ active: true })
+        .select('name image description workers')
+        .sort({ name: 1 })
+        .lean();
 
-    const categories = serviceCategories.map((sc) => ({
-      id:           sc._id,
-      label:        sc.name,
-      image:        sc.image,
-      description:  sc.description || '',
-      workersCount: sc.workers || 0,
-      available:    0,
-      rating:       0,
-    }));
+      return serviceCategories.map((sc) => ({
+        id:           sc._id,
+        label:        sc.name,
+        image:        sc.image,
+        description:  sc.description || '',
+        workersCount: sc.workers || 0,
+        available:    0,
+        rating:       0,
+      }));
+    });
 
     res.json({ success: true, categories });
   } catch (err) {
@@ -506,25 +466,23 @@ const getCategories = async (req, res) => {
 // ── GET /api/workers/search ───────────────────────────────────────────────────
 const searchWorkers = async (req, res) => {
   try {
-    const { q, lat, lng, radius = 50000 } = req.query;
-    if (!q) return res.json({ success: true, workers: [] });
+    const { q, lat, lng } = req.query;
+    const cleanRadius = Math.min(Math.max(1000, parseInt(req.query.radius, 10) || 50000), 100000);
+    const cleanLimit  = Math.min(Math.max(1, parseInt(req.query.limit, 10) || 20), 50);
+
+    if (!q || !q.trim()) return res.json({ success: true, workers: [] });
 
     const isSimpleQuery = q.length <= 30 && /^[\w\s]+$/.test(q);
     const rLat     = lat ? round3(lat) : 'x';
     const rLng     = lng ? round3(lng) : 'x';
-    const cacheKey = `workers:search:${q.toLowerCase().trim()}:${rLat}:${rLng}:${radius}`;
-    const TTL      = isSimpleQuery ? 30 : 0;
+    const cacheKey = `workers:search:${q.toLowerCase().trim()}:${rLat}:${rLng}:${cleanRadius}:${cleanLimit}`;
+    const TTL      = isSimpleQuery ? 20 : 0;
 
     const doSearch = async () => {
-      // $text uses the compound text index on fullName+categories.name+skills+bio
       const filter = {
         $text:       { $search: q },
         isAvailable: { $ne: false },
         status:      { $not: { $eq: 'suspended' } },
-        // Strict verification gate — a worker only appears to customers once
-        // the admin panel has explicitly verified them. Do NOT grandfather in
-        // documents missing the field; that loophole let unverified workers
-        // through.
         isVerified:  true,
       };
 
@@ -532,14 +490,14 @@ const searchWorkers = async (req, res) => {
         filter.location = {
           $near: {
             $geometry:    { type: 'Point', coordinates: [parseFloat(lng), parseFloat(lat)] },
-            $maxDistance: parseInt(radius),
+            $maxDistance: cleanRadius,
           },
         };
       }
 
       const workers = await Worker.find(filter)
-        .limit(20)
-        .select('fullName username profileImage categories skills locationText isOnline rating totalJobs memberSince location')
+        .limit(cleanLimit)
+        .select('fullName username profileImage categories skills locationText isOnline lastLocationAt rating totalJobs memberSince location')
         .lean();
 
       const userLat = lat ? parseFloat(lat) : null;
@@ -559,10 +517,7 @@ const searchWorkers = async (req, res) => {
               Math.sin(dLon / 2) ** 2;
           distanceKm = parseFloat((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
         }
-        // Text search isn't scoped to one category the way nearby/getCategories
-        // are — resolve the entry that matched the query text if possible,
-        // otherwise fall back to the worker's first category, so pricing is
-        // still real (never fabricated) even in this broader search context.
+
         const list  = w.categories || [];
         const ql    = q.toLowerCase();
         const entry = list.find((c) => (c.name || '').toLowerCase().includes(ql) || ql.includes((c.name || '').toLowerCase())) || list[0] || null;

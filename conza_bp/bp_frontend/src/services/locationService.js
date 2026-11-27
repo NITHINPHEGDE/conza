@@ -148,10 +148,15 @@ export const getDistanceInMeters = (lat1, lon1, lat2, lon2) => {
  * Returns null if permission isn't granted.
  */
 export const getCurrentCoords = async () => {
-  const granted = await ensurePermission();
-  if (!granted) return null;
-  const { coords } = await Location.getCurrentPositionAsync({
-    accuracy: Location.Accuracy.High,
-  });
-  return { latitude: coords.latitude, longitude: coords.longitude };
+  try {
+    const granted = await ensurePermission();
+    if (!granted) return null;
+    const { coords } = await Location.getCurrentPositionAsync({
+      accuracy: Location.Accuracy.High,
+    });
+    return { latitude: coords.latitude, longitude: coords.longitude };
+  } catch (err) {
+    console.warn('[LocationService] getCurrentCoords error:', err.message);
+    return null;
+  }
 };
