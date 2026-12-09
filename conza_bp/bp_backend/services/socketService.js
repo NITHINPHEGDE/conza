@@ -345,10 +345,8 @@ const buildWorkerPayload = (doc, categoryEntry) => {
     perDayCharge: categoryEntry?.perDayCharge || 0,
     rating:       doc.rating || 5.0,
     totalJobs:    doc.totalJobs || 0,
-    // Distance is unknown server-side without the customer's location;
-    // the frontend will show a placeholder and update on next refresh.
-    distance:     doc.locationText || '—',
-    distanceKm:   null,
+    // Distance depends on each customer's position, so it is NOT sent here.
+    location:     doc.location || null,
     available:    doc.isOnline === true,
     isOnline:     doc.isOnline === true,
     bio:          doc.bio || '',

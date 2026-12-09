@@ -449,6 +449,12 @@ const WorkersNearbyScreen = ({ route, navigation }) => {
     socket.emit('join_workers_watch');
   }, []);
 
+  useEffect(() => {
+    if (!category) return undefined;
+    const id = setInterval(() => fetchWorkersByCategory(category, true), 30000);
+    return () => clearInterval(id);
+  }, [category, fetchWorkersByCategory]);
+
   const displayed = allWorkers;
 
   const toggleWorker = useCallback((worker) => {

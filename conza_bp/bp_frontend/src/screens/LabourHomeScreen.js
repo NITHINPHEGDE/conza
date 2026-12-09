@@ -1,4 +1,4 @@
-import React, { useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { useEffect, useCallback, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, StyleSheet,
   StatusBar, Animated, Easing,
@@ -15,6 +15,7 @@ import SectionHeader from '../components/SectionHeader';
 import RequestCard   from '../components/RequestCard';
 import { SkeletonList, RequestCardSkeleton } from '../components/Skeleton';
 import { colors }   from '../theme/colors';
+import { subscribeToCurrentLocation } from '../services/locationService';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // OnlineToggle — animated pill with spinner, pulse ring, and slide transition
@@ -143,6 +144,8 @@ const LabourHomeScreen = ({ navigation }) => {
   const requests         = usePartnerStore(selectRequests);
   const requestsLoading  = usePartnerStore(selectRequestsLoading);
   const fetchRequests    = usePartnerStore((s) => s.fetchRequests);
+  const [currentLocation, setCurrentLocation] = useState('');
+  useEffect(() => subscribeToCurrentLocation(setCurrentLocation), []);
 
   useEffect(() => {
     fetchRequests();
@@ -168,7 +171,7 @@ const LabourHomeScreen = ({ navigation }) => {
             Hello, {(profile.fullName || profile.name || 'Partner').split(' ')[0]} 👋
           </Text>
           <Text style={styles.greetingSub}>
-            {profile.category || ''} · {profile.locationText || profile.location || ''}
+            {profile.category || ''} · {currentLocation || 'Locating…'}
           </Text>
         </View>
 
@@ -196,7 +199,7 @@ const LabourHomeScreen = ({ navigation }) => {
     </>
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [isToggling, toggleDirection, todaysJobs, todaysEarnings, rating, requests.length,
-      profile.name, profile.fullName, profile.category, profile.location, profile.locationText,
+      profile.name, profile.fullName, profile.category, currentLocation,
       toggleOnline]);
 
   const renderItem    = useCallback(({ item }) => (

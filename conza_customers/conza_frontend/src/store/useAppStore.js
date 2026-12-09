@@ -15,6 +15,35 @@ import { socket, connectSocket } from '../utils/socket';
 export const EMPTY_ARRAY = [];
 const EMPTY_OBJ   = {};
 
+const liveKmToMinutes = (km) => {
+  const base = km * 1.5;
+  const extra = Math.floor(km / 5) * 3;
+  return Math.max(1, Math.round(base + extra));
+};
+
+const computeLiveDistance = (location, userLat, userLng) => {
+  const coords = location && location.coordinates;
+  if (!Array.isArray(coords) || coords.length < 2) return {};
+  if (userLat == null || userLng == null) return {};
+
+  const wLng = Number(coords[0]);
+  const wLat = Number(coords[1]);
+  const uLat = Number(userLat);
+  const uLng = Number(userLng);
+  if (![wLng, wLat, uLat, uLng].every(Number.isFinite)) return {};
+  if (wLat === 0 && wLng === 0) return {};
+
+  const R = 6371;
+  const dLat = ((wLat - uLat) * Math.PI) / 180;
+  const dLng = ((wLng - uLng) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((uLat * Math.PI) / 180) * Math.cos((wLat * Math.PI) / 180) * Math.sin(dLng / 2) ** 2;
+  const distKm = parseFloat((R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))).toFixed(1));
+
+  return { distance: `${liveKmToMinutes(distKm)} min away`, distanceKm: distKm };
+};
+
 // A socket event is only acted on when a customer is logged in AND the event
 // (if it carries an owner) belongs to that customer. Prevents another
 // customer's booking events from raising popups or mutating local state.
@@ -485,15 +514,17 @@ const useAppStore = create((set, get) => ({
     }
   },
 
-  fetchWorkersByCategory: async (category) => {
+  fetchWorkersByCategory: async (category, silent = false) => {
     if (!category) return;
     const catKey = (category || '').trim().toLowerCase();
     const { userLat, userLng } = get();
     try {
-      set((state) => ({
-        workersLoadingByCategory: { ...state.workersLoadingByCategory, [catKey]: true },
-        labourError: null,
-      }));
+      if (!silent) {
+        set((state) => ({
+          workersLoadingByCategory: { ...state.workersLoadingByCategory, [catKey]: true },
+          labourError: null,
+        }));
+      }
       // No radius passed — the backend resolves it from this category's own
       // admin-configured "Service Radius (km)" (ServiceCategory.radius).
       const data = await workerAPI.getNearbyWorkers({
@@ -505,8 +536,9 @@ const useAppStore = create((set, get) => ({
         workersByCategory: { ...state.workersByCategory, [category]: data.workers || EMPTY_ARRAY },
       }));
     } catch (err) {
-      set({ labourError: err.message });
+      if (!silent) set({ labourError: err.message });
     } finally {
+      if (silent) return;
       set((state) => {
         const nextMap = { ...state.workersLoadingByCategory, [catKey]: false };
         const anyLoading = Object.values(nextMap).some(Boolean);
@@ -1366,8 +1398,14 @@ const useAppStore = create((set, get) => ({
     socket.off('connect');
 
     socket.on('worker_availability_changed', (data) => {
-      const { workerId, isOnline, isAvailable, category, worker } = data;
+      const { workerId, isOnline, isAvailable, category, worker: rawWorker } = data;
       if (!category) return;
+      let worker = rawWorker;
+      if (rawWorker) {
+        const { distance: _ignoredDistance, distanceKm: _ignoredKm, ...rest } = rawWorker;
+        const { userLat, userLng } = get();
+        worker = { ...rest, ...computeLiveDistance(rawWorker.location, userLat, userLng) };
+      }
 
       // In-place merge only — this event already carries the full worker
       // payload, so there is no need to hit the API again. Previously this
@@ -1396,7 +1434,7 @@ const useAppStore = create((set, get) => ({
           return {
             workersByCategory: {
               ...state.workersByCategory,
-              [category]: [...current, { ...worker, available: true, isOnline: true }],
+              [category]: [...current, { distance: 'Nearby', distanceKm: null, ...worker, available: true, isOnline: true }],
             },
           };
         } else {
@@ -1429,6 +1467,8 @@ const useAppStore = create((set, get) => ({
 
     socket.on('worker_updated', ({ workerId, fullDocument }) => {
       if (!workerId || !fullDocument) return;
+      const { userLat: myLat, userLng: myLng } = get();
+      const live = computeLiveDistance(fullDocument.location, myLat, myLng);
       // A worker can belong to several categories at once now, each with
       // its own pricing (fullDocument.categories: [{name, baseCharge,
       // minCharge, perDayCharge}]) — patch/insert them into EVERY category
@@ -1472,14 +1512,15 @@ const useAppStore = create((set, get) => ({
               perDayCharge: entry.perDayCharge || 0,
               rating:       fullDocument.rating || 5.0,
               totalJobs:    fullDocument.totalJobs || 0,
-              distance:     fullDocument.locationText || 'Nearby',
-              distanceKm:   null,
+              distance:     live.distance || 'Nearby',
+              distanceKm:   live.distanceKm ?? null,
               available:    true,
               isOnline:     true,
               isVerified:   true,
               bio:          fullDocument.bio || '',
               experience:   fullDocument.experience || null,
               locationText: fullDocument.locationText || '',
+              location:     fullDocument.location || null,
               memberSince:  fullDocument.memberSince || '',
               profileImage: fullDocument.profileImage || null,
             };
@@ -1503,6 +1544,8 @@ const useAppStore = create((set, get) => ({
                   isVerified:   fullDocument.isVerified      ?? w.isVerified,
                   available:    isVisible,
                   isOnline:     fullDocument.isOnline        ?? w.isOnline,
+                  location:     fullDocument.location       ?? w.location,
+                  ...live,
                 }
               : w
           );

@@ -4,6 +4,7 @@ const ServiceCategory  = require('../models/ServiceCategory');
 const AppError         = require('../utils/AppError');
 const generateToken    = require('../utils/generateToken');
 const { getRedis }     = require('../config/redis');
+const { getDistanceInMeters } = require('../utils/geoUtils');
 
 // ── GPS Write Buffer & Worker Presence (Issues #28, #29) ────────────────────
 // Live coordinates are stored in Redis sorted set (GEO_KEY) and periodically
@@ -260,6 +261,7 @@ const loginWorker = async (identifier, password) => {
       const redis = getRedis();
       await redis.set(`worker:heartbeat:${worker._id.toString()}`, '1', 'EX', HEARTBEAT_TTL);
       await redis.del(`worker:session:${worker._id.toString()}`);
+      await redis.zrem(GEO_KEY, worker._id.toString());
     } catch (_) {}
     await invalidateWorkerCache((worker.categories || []).map((c) => c.name));
   }
@@ -292,6 +294,7 @@ const toggleOnlineStatus = async (workerId) => {
     const workerIdStr = workerId.toString();
     if (newStatus) {
       await redis.set(`worker:heartbeat:${workerIdStr}`, '1', 'EX', HEARTBEAT_TTL);
+      await redis.zrem(GEO_KEY, workerIdStr);
     } else {
       await redis.del(`worker:heartbeat:${workerIdStr}`);
       await redis.zrem(GEO_KEY, workerIdStr);
@@ -304,57 +307,72 @@ const toggleOnlineStatus = async (workerId) => {
 };
 
 // ── Update location with Redis GEO & Heartbeat (Issues #28, #29) ─────────────
+// A real move (>= MOVE_WRITE_THRESHOLD_M) is always written straight to MongoDB
+// so customers never keep seeing the old position, and a move of
+// >= MOVE_CACHE_BUST_THRESHOLD_M also drops the cached "nearby workers" lists
+// (which hold distances computed from the OLD position).
+const MOVE_WRITE_THRESHOLD_M      = 50;
+const MOVE_CACHE_BUST_THRESHOLD_M = 100;
+
 const updateWorkerLocation = async (workerId, latitude, longitude) => {
   const workerIdStr = workerId.toString();
   let buffered = false;
 
   try {
     const redis = getRedis();
-    // GEOADD [lng, lat]
     await redis.geoadd(GEO_KEY, longitude, latitude, workerIdStr);
-    // Renew ephemeral heartbeat TTL
     await redis.set(`worker:heartbeat:${workerIdStr}`, '1', 'EX', HEARTBEAT_TTL);
     buffered = true;
   } catch (redisErr) {
     console.warn('[BP] Redis geo buffer unavailable, writing directly to MongoDB:', redisErr.message);
   }
 
-  if (buffered) {
-    const existing = await Worker.findById(workerId).select('location lastLocationAt isOnline').lean();
-    const [storedLng, storedLat] = existing?.location?.coordinates || [0, 0];
-    const isAtOrigin = storedLng === 0 && storedLat === 0;
+  const existing = await Worker.findById(workerId)
+    .select('location lastLocationAt isOnline categories')
+    .lean();
+  if (!existing) throw new AppError('Worker not found.', 404);
 
-    const lastPingMs = existing?.lastLocationAt ? Date.now() - new Date(existing.lastLocationAt).getTime() : Infinity;
-    // Throttle MongoDB writes: write if origin or > 30s since last DB write
-    if (isAtOrigin || lastPingMs > 30000 || !existing?.isOnline) {
-      await Worker.findByIdAndUpdate(workerId, {
+  const [storedLng, storedLat] = existing.location?.coordinates || [0, 0];
+  const isAtOrigin = storedLng === 0 && storedLat === 0;
+  const movedMeters = isAtOrigin
+    ? Infinity
+    : getDistanceInMeters(storedLat, storedLng, latitude, longitude);
+  const lastPingMs = existing.lastLocationAt
+    ? Date.now() - new Date(existing.lastLocationAt).getTime()
+    : Infinity;
+
+  const shouldWrite =
+    !buffered ||
+    isAtOrigin ||
+    !existing.isOnline ||
+    movedMeters >= MOVE_WRITE_THRESHOLD_M ||
+    lastPingMs > 30000;
+
+  let worker;
+  if (shouldWrite) {
+    worker = await Worker.findByIdAndUpdate(
+      workerId,
+      {
         $set: {
           location:       { type: 'Point', coordinates: [longitude, latitude] },
           lastLocationAt: new Date(),
           isOnline:       true,
         },
-      });
-    }
-
-    const worker = await Worker.findById(workerId).select('-password');
-    if (worker) {
-      worker.location = { type: 'Point', coordinates: [longitude, latitude] };
-      worker.isOnline = true;
-    }
-    return worker;
+      },
+      { new: true, select: '-password' }
+    );
+    if (!worker) throw new AppError('Worker not found.', 404);
+  } else {
+    worker = await Worker.findById(workerId).select('-password');
+    if (!worker) throw new AppError('Worker not found.', 404);
+    worker.location = { type: 'Point', coordinates: [longitude, latitude] };
+    worker.isOnline = true;
   }
 
-  // Redis unavailable fallback: write directly to MongoDB
-  const worker = await Worker.findByIdAndUpdate(
-    workerId,
-    {
-      location:       { type: 'Point', coordinates: [longitude, latitude] },
-      lastLocationAt: new Date(),
-      isOnline:       true,
-    },
-    { new: true, select: '-password' }
-  );
-  if (!worker) throw new AppError('Worker not found.', 404);
+  if (shouldWrite && movedMeters >= MOVE_CACHE_BUST_THRESHOLD_M) {
+    invalidateWorkerCache((existing.categories || []).map((c) => c.name)).catch(() => {});
+  }
+
   return worker;
 };
 
