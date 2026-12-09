@@ -6,7 +6,7 @@ import { api } from './apiClient';
 // rework below.
 const CUSTOMER_API_URL =
   process.env.EXPO_PUBLIC_CUSTOMER_API_URL ||
-  'https://conza-production-23fd.up.railway.app/api';
+  'https://conza-production-bf288cba.up.railway.app/api';
 
 const fetchJSON = async (url) => {
   const res  = await fetch(url);
