@@ -19,6 +19,7 @@ import { SavedAddressCardSkeleton, SkeletonList } from './Skeleton';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 import { authAPI } from '../api/authAPI';
+import { placesAPI } from '../api/placesAPI';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const LABEL_PRESETS = [
@@ -105,6 +106,122 @@ const AddressForm = React.memo(({
     prefillAddress || initial?.address || ''
   );
 
+  // ── Other-location search (Google Places) ──
+  const pickedRef = useRef(false);
+  const [pickerOpen,          setPickerOpen]          = useState(false);
+  const [placeQuery,          setPlaceQuery]          = useState('');
+  const [placeResults,        setPlaceResults]        = useState([]);
+  const [placeSearching,      setPlaceSearching]      = useState(false);
+  const [placeDetailsLoading, setPlaceDetailsLoading] = useState(false);
+  const [placeError,          setPlaceError]          = useState('');
+  const placeSessionRef = useRef(placesAPI.newSessionToken());
+  const placeReqRef     = useRef(0);
+
+  useEffect(() => {
+    if (!pickerOpen) return undefined;
+    const q = placeQuery.trim();
+    if (q.length < 3) {
+      placeReqRef.current += 1;
+      setPlaceResults([]);
+      setPlaceSearching(false);
+      setPlaceError('');
+      return undefined;
+    }
+    const reqId = ++placeReqRef.current;
+    const timer = setTimeout(async () => {
+      setPlaceSearching(true);
+      setPlaceError('');
+      try {
+        const bias =
+          latRef.current != null && lngRef.current != null
+            ? { latitude: latRef.current, longitude: lngRef.current }
+            : null;
+        const list = await placesAPI.autocomplete(q, placeSessionRef.current, bias);
+        if (reqId !== placeReqRef.current) return;
+        setPlaceResults(list);
+        if (list.length === 0) setPlaceError('No matching places found.');
+      } catch (e) {
+        if (reqId !== placeReqRef.current) return;
+        setPlaceResults([]);
+        setPlaceError(e.message || 'Could not search places.');
+      } finally {
+        if (reqId === placeReqRef.current) setPlaceSearching(false);
+      }
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [placeQuery, pickerOpen]);
+
+  const closePicker = useCallback(() => {
+    placeReqRef.current += 1;
+    setPickerOpen(false);
+    setPlaceQuery('');
+    setPlaceResults([]);
+    setPlaceError('');
+    setPlaceSearching(false);
+  }, []);
+
+  const handlePickPlace = useCallback(async (prediction) => {
+    setPlaceDetailsLoading(true);
+    setPlaceError('');
+    try {
+      const d = await placesAPI.details(prediction);
+      if (d.latitude == null || d.longitude == null) {
+        throw new Error('Could not get coordinates for this place.');
+      }
+      pickedRef.current = true;
+      latRef.current = d.latitude;
+      lngRef.current = d.longitude;
+      setHouseNo(d.houseNo || '');
+      setBuilding('');
+      setStreet(d.street || '');
+      setArea(d.area || '');
+      setCity(d.city || d.district || '');
+      setDistrict(d.district || '');
+      setState(d.state || '');
+      setPincode(d.pincode || '');
+      setGeocodeLoading(false);
+      setLocationDisplay(d.formattedAddress || prediction.description || '');
+      placeSessionRef.current = placesAPI.newSessionToken();
+      placeReqRef.current += 1;
+      setPickerOpen(false);
+      setPlaceQuery('');
+      setPlaceResults([]);
+    } catch (e) {
+      setPlaceError(e.message || 'Could not load place details.');
+    } finally {
+      setPlaceDetailsLoading(false);
+    }
+  }, []);
+
+  const handleUseCurrentLocation = useCallback(async () => {
+    if (prefillLat == null || prefillLng == null) return;
+    latRef.current = prefillLat;
+    lngRef.current = prefillLng;
+    pickedRef.current = false;
+    closePicker();
+    setLocationDisplay(prefillAddress || '');
+    setGeocodeLoading(true);
+    try {
+      const data = await authAPI.reverseGeocode(prefillLat, prefillLng);
+      if (data.success && data.address) {
+        const a = data.address;
+        setHouseNo(a.houseNumber || '');
+        setBuilding(a.houseName || '');
+        setStreet(a.street || '');
+        setArea(a.area || '');
+        setCity(a.city || a.district || '');
+        setDistrict(a.district || '');
+        setState(a.state || '');
+        setPincode(a.pincode || '');
+        setLocationDisplay(a.fullAddress || prefillAddress || '');
+      }
+    } catch (_) {
+      // Silently ignore — user can still fill manually
+    } finally {
+      setGeocodeLoading(false);
+    }
+  }, [prefillLat, prefillLng, prefillAddress, closePicker]);
+
   // Run reverse geocode on mount when we have coordinates
   useEffect(() => {
     const lat = latRef.current;
@@ -129,6 +246,7 @@ const AddressForm = React.memo(({
       setGeocodeLoading(true);
       try {
         const data = await authAPI.reverseGeocode(lat, lng);
+        if (pickedRef.current) return;
         if (data.success && data.address) {
           const a = data.address;
           setHouseNo((v)  => v || a.houseNumber || '');
@@ -265,19 +383,85 @@ const AddressForm = React.memo(({
               </View>
             ) : (
               <Text style={styles.locationCardAddress} numberOfLines={2}>
-                {locationDisplay || (hasLocation ? `${latRef.current?.toFixed(4)}, ${lngRef.current?.toFixed(4)}` : 'Go back to pick a location')}
+                {locationDisplay || (hasLocation ? `${latRef.current?.toFixed(4)}, ${lngRef.current?.toFixed(4)}` : 'Tap "Add other location" to choose one')}
               </Text>
             )}
           </View>
         </View>
       </View>
 
+      {/* ── Add other location ── */}
+      <TouchableOpacity
+        style={styles.addOtherBtn}
+        onPress={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
+        activeOpacity={0.75}
+      >
+        <MaterialCommunityIcons name="map-search-outline" size={18} color={colors.accentAmber} />
+        <Text style={styles.addOtherText}>{pickerOpen ? 'Close search' : 'Add other location'}</Text>
+      </TouchableOpacity>
+
+      {!initial && !pickerOpen && pickedRef.current && prefillLat != null && prefillLng != null && (
+        <TouchableOpacity style={styles.useCurrentBtn} onPress={handleUseCurrentLocation} activeOpacity={0.75}>
+          <Text style={styles.useCurrentText}>🎯 Use current location instead</Text>
+        </TouchableOpacity>
+      )}
+
+      {pickerOpen && (
+        <View style={styles.placePicker}>
+          <View style={styles.placeSearchRow}>
+            <MaterialCommunityIcons name="magnify" size={20} color={colors.textMuted} />
+            <TextInput
+              style={styles.placeSearchInput}
+              placeholder="Search street, area or landmark"
+              placeholderTextColor={colors.textMuted}
+              value={placeQuery}
+              onChangeText={setPlaceQuery}
+              autoFocus
+              autoCorrect={false}
+              returnKeyType="search"
+            />
+            {(placeSearching || placeDetailsLoading) && (
+              <ActivityIndicator size="small" color={colors.accentAmber} />
+            )}
+          </View>
+
+          {placeQuery.trim().length > 0 && placeQuery.trim().length < 3 && (
+            <Text style={styles.placeHintText}>Type at least 3 characters…</Text>
+          )}
+
+          {!!placeError && <Text style={styles.placeErrorText}>{placeError}</Text>}
+
+          {placeResults.map((r) => (
+            <TouchableOpacity
+              key={r.placeId}
+              style={styles.placeResultRow}
+              onPress={() => handlePickPlace(r)}
+              disabled={placeDetailsLoading}
+              activeOpacity={0.7}
+            >
+              <MaterialCommunityIcons
+                name="map-marker-outline"
+                size={20}
+                color={colors.accentAmber}
+                style={{ marginTop: 1 }}
+              />
+              <View style={{ flex: 1 }}>
+                <Text style={styles.placeResultMain} numberOfLines={1}>{r.mainText}</Text>
+                {!!r.secondaryText && (
+                  <Text style={styles.placeResultSub} numberOfLines={2}>{r.secondaryText}</Text>
+                )}
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
       {/* ── Address Details ── */}
       <Text style={styles.sectionLabel}>Address Details</Text>
 
       <View style={styles.inputRow}>
         <View style={[styles.inputWrap, { flex: 1 }]}>
-          <Text style={styles.inputLabel}>House / Flat No</Text>
+          <Text style={styles.inputLabel}>House / Flat No <Text style={styles.optionalTag}>(optional)</Text></Text>
           <TextInput
             style={styles.input}
             placeholder="A-101"
@@ -288,7 +472,7 @@ const AddressForm = React.memo(({
           />
         </View>
         <View style={[styles.inputWrap, { flex: 1 }]}>
-          <Text style={styles.inputLabel}>Building Name</Text>
+          <Text style={styles.inputLabel}>Building Name <Text style={styles.optionalTag}>(optional)</Text></Text>
           <TextInput
             style={styles.input}
             placeholder="Sunrise Apts"
@@ -301,7 +485,7 @@ const AddressForm = React.memo(({
       </View>
 
       <View style={styles.inputWrap}>
-        <Text style={styles.inputLabel}>Street / Road</Text>
+        <Text style={styles.inputLabel}>Street / Road <Text style={styles.optionalTag}>(optional)</Text></Text>
         <TextInput
           style={styles.input}
           placeholder="MG Road"
@@ -1044,6 +1228,91 @@ const styles = StyleSheet.create({
   },
 
   // save button
+  // ── Add other location ──
+  addOtherBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 12,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: colors.accentYellow,
+    backgroundColor: colors.accentYellowSoft,
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  addOtherText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.accentAmber,
+  },
+  useCurrentBtn: {
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
+    marginBottom: 6,
+  },
+  useCurrentText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.accentAmber,
+  },
+  placePicker: {
+    backgroundColor: colors.surface,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 10,
+    marginBottom: 10,
+  },
+  placeSearchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: colors.inputBg,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  placeSearchInput: {
+    flex: 1,
+    fontSize: 14,
+    color: colors.textPrimary,
+    paddingVertical: 11,
+  },
+  placeResultRow: {
+    flexDirection: 'row',
+    gap: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.borderLight,
+  },
+  placeResultMain: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: colors.textPrimary,
+  },
+  placeResultSub: {
+    fontSize: 12,
+    color: colors.textSecondary,
+    marginTop: 2,
+  },
+  placeHintText: {
+    fontSize: 12,
+    color: colors.textMuted,
+    marginTop: 8,
+    marginLeft: 4,
+  },
+  placeErrorText: {
+    fontSize: 12,
+    color: colors.danger,
+    marginTop: 8,
+    marginLeft: 4,
+  },
+
   saveBtn: {
     borderRadius: 14,
     overflow: 'hidden',

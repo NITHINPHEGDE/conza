@@ -329,6 +329,67 @@ const reverseGeocode = async (req, res) => {
   }
 };
 
+// ── GET /api/auth/search-places ───────────────────────────────────────────────
+// Mappls Autosuggest proxy (keeps MAPPLS_API_KEY on the server, 1h Redis cache)
+const searchPlaces = async (req, res) => {
+  try {
+    const query = String(req.query.query || '').trim();
+    if (query.length < 3) {
+      return res.status(400).json({ success: false, message: 'query must be at least 3 characters' });
+    }
+    if (query.length > 100) {
+      return res.status(400).json({ success: false, message: 'query is too long' });
+    }
+
+    const apiKey = process.env.MAPPLS_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({ success: false, message: 'Mappls API key missing on server' });
+    }
+
+    const biasLat = parseFloat(req.query.lat);
+    const biasLng = parseFloat(req.query.lng);
+    const hasBias = !isNaN(biasLat) && !isNaN(biasLng);
+    const biasKey = hasBias
+      ? `${(Math.round(biasLat * 10) / 10).toFixed(1)}:${(Math.round(biasLng * 10) / 10).toFixed(1)}`
+      : 'none';
+    const cacheKey = `placesearch:${encodeURIComponent(query.toLowerCase())}:${biasKey}`;
+
+    const places = await withCache(cacheKey, 3600, async () => {
+      const url =
+        `https://search.mappls.com/search/places/autosuggest/json` +
+        `?query=${encodeURIComponent(query)}&region=IND` +
+        (hasBias ? `&location=${biasLat},${biasLng}` : '') +
+        `&access_token=${encodeURIComponent(apiKey)}`;
+
+      const response = await fetch(url);
+      if (response.status === 204) return [];
+      if (!response.ok) {
+        const err = new Error(`Mappls search failed (${response.status})`);
+        err.status = response.status;
+        throw err;
+      }
+      const data = await response.json();
+      const list = Array.isArray(data.suggestedLocations) ? data.suggestedLocations : [];
+
+      return list
+        .map((p, i) => ({
+          placeId:   `${p.eLoc || p.mapplsPin || 'p'}-${i}`,
+          name:      p.placeName || '',
+          address:   p.placeAddress || '',
+          latitude:  parseFloat(p.latitude),
+          longitude: parseFloat(p.longitude),
+        }))
+        .filter((p) => p.name && !isNaN(p.latitude) && !isNaN(p.longitude))
+        .slice(0, 8);
+    });
+
+    return res.json({ success: true, places });
+  } catch (err) {
+    const status = err.status === 401 || err.status === 403 ? 502 : 500;
+    res.status(status).json({ success: false, message: err.message });
+  }
+};
+
 // ── GET /api/auth/addresses ────────────────────────────────────────────────────
 const getSavedAddresses = async (req, res) => {
   try {
@@ -454,6 +515,7 @@ module.exports = {
   updateLocation,
   updateProfile,
   reverseGeocode,
+  searchPlaces,
   getSavedAddresses,
   addSavedAddress,
   updateSavedAddress,

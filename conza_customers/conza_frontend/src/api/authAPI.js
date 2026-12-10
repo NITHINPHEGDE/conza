@@ -38,6 +38,13 @@ export const authAPI = {
     return res.data;
   },
 
+  searchPlaces: async (query, lat, lng) => {
+    const params = { query };
+    if (lat != null && lng != null) { params.lat = lat; params.lng = lng; }
+    const res = await api.get('/auth/search-places', { params });
+    return res.data;
+  },
+
   getToken: () => AsyncStorage.getItem('authToken'),
 
   // ── Saved Addresses ──────────────────────────────────────────────────────

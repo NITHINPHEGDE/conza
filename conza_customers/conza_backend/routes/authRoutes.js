@@ -8,6 +8,7 @@ const {
   updateLocation,
   updateProfile,
   reverseGeocode,
+  searchPlaces,
   getSavedAddresses,
   addSavedAddress,
   updateSavedAddress,
@@ -21,6 +22,7 @@ router.post('/login',           login);
 router.post('/refresh',         refreshToken);
 router.get('/me',               protect, getMe);
 router.get('/reverse-geocode',  publicReadLimiter, reverseGeocode);
+router.get('/search-places',    publicReadLimiter, searchPlaces);
 router.put('/update-location',  protect, checkSuspended, updateLocation);
 router.put('/update-profile',   protect, checkSuspended, updateProfile);
 

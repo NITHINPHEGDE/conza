@@ -729,4 +729,4 @@ const markCashCollected = async (req, res) => {
   }
 };
 
-module.exports = { getWorkerRequests, acceptAutobookRequest, updateBookingStatus, getWorkerHistory, getBookingById, getEarningEstimate, markCashCollected };
+module.exports = { getWorkerRequests, acceptAutobookRequest, updateBookingStatus, getWorkerHistory, getBookingById, getEarningEstimate, markCashCollected };
