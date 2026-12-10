@@ -7,7 +7,7 @@ const newSessionToken = () => String(Date.now());
 export const placesAPI = {
   newSessionToken,
 
-  // Mappls autosuggest via backend proxy
+  // Calls backend /api/auth/search-places proxy (avoids browser CORS & keeps keys server-side)
   autocomplete: async (input, sessionToken, bias) => {
     try {
       const data = await authAPI.searchPlaces(
@@ -17,9 +17,9 @@ export const placesAPI = {
       );
       return (data.places || []).map((p) => ({
         placeId:       p.placeId,
+        mainText:      p.name || '',
+        secondaryText: p.address || '',
         description:   [p.name, p.address].filter(Boolean).join(', '),
-        mainText:      p.name,
-        secondaryText: p.address,
         latitude:      p.latitude,
         longitude:     p.longitude,
       }));
@@ -28,7 +28,7 @@ export const placesAPI = {
     }
   },
 
-  // Coordinates come from autosuggest; structured fields from existing reverse-geocode
+  // Coordinates come from search; structured fields from existing reverse-geocode
   details: async (prediction) => {
     const lat = prediction?.latitude;
     const lng = prediction?.longitude;

@@ -355,30 +355,70 @@ const searchPlaces = async (req, res) => {
     const cacheKey = `placesearch:${encodeURIComponent(query.toLowerCase())}:${biasKey}`;
 
     const places = await withCache(cacheKey, 3600, async () => {
-      const url =
-        `https://search.mappls.com/search/places/autosuggest/json` +
-        `?query=${encodeURIComponent(query)}&region=IND` +
-        (hasBias ? `&location=${biasLat},${biasLng}` : '') +
-        `&access_token=${encodeURIComponent(apiKey)}`;
+      if (apiKey) {
+        const url =
+          `https://search.mappls.com/search/places/autosuggest/json` +
+          `?query=${encodeURIComponent(query)}&region=IND` +
+          (hasBias ? `&location=${biasLat},${biasLng}` : '') +
+          `&access_token=${encodeURIComponent(apiKey)}`;
 
-      const response = await fetch(url);
-      if (response.status === 204) return [];
-      if (!response.ok) {
-        const err = new Error(`Mappls search failed (${response.status})`);
-        err.status = response.status;
+        const response = await fetch(url);
+        if (response.status === 204) return [];
+        if (response.ok) {
+          const data = await response.json();
+          const list = Array.isArray(data.suggestedLocations) ? data.suggestedLocations : [];
+          return list
+            .map((p, i) => ({
+              placeId:   `${p.eLoc || p.mapplsPin || 'p'}-${i}`,
+              name:      p.placeName || '',
+              address:   p.placeAddress || '',
+              latitude:  parseFloat(p.latitude),
+              longitude: parseFloat(p.longitude),
+            }))
+            .filter((p) => p.name && !isNaN(p.latitude) && !isNaN(p.longitude))
+            .slice(0, 8);
+        }
+        // Static REST keys return 401/403 on Mappls Autosuggest (which expects OAuth2); fall through to Nominatim
+        if (response.status !== 401 && response.status !== 403) {
+          const err = new Error(`Mappls search failed (${response.status})`);
+          err.status = response.status;
+          throw err;
+        }
+      }
+
+      const nomParams = new URLSearchParams({
+        q: query,
+        format: 'json',
+        addressdetails: '1',
+        countrycodes: 'in',
+        limit: '8',
+      });
+      if (hasBias) {
+        const d = 0.45;
+        nomParams.set('viewbox', `${biasLng - d},${biasLat + d},${biasLng + d},${biasLat - d}`);
+      }
+      const nomRes = await fetch(`https://nominatim.openstreetmap.org/search?${nomParams.toString()}`, {
+        headers: { 'User-Agent': 'ConzaApp/1.0' },
+      });
+      if (!nomRes.ok) {
+        const err = new Error(`Place search failed (${nomRes.status})`);
+        err.status = nomRes.status;
         throw err;
       }
-      const data = await response.json();
-      const list = Array.isArray(data.suggestedLocations) ? data.suggestedLocations : [];
-
-      return list
-        .map((p, i) => ({
-          placeId:   `${p.eLoc || p.mapplsPin || 'p'}-${i}`,
-          name:      p.placeName || '',
-          address:   p.placeAddress || '',
-          latitude:  parseFloat(p.latitude),
-          longitude: parseFloat(p.longitude),
-        }))
+      const nomData = await nomRes.json();
+      return (Array.isArray(nomData) ? nomData : [])
+        .map((p, i) => {
+          const parts = String(p.display_name || '').split(',').map((s) => s.trim()).filter(Boolean);
+          const name = p.name || parts[0] || '';
+          const address = parts.slice(1).join(', ');
+          return {
+            placeId:   `nom-${p.place_id || i}`,
+            name,
+            address,
+            latitude:  parseFloat(p.lat),
+            longitude: parseFloat(p.lon),
+          };
+        })
         .filter((p) => p.name && !isNaN(p.latitude) && !isNaN(p.longitude))
         .slice(0, 8);
     });
