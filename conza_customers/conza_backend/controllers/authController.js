@@ -352,7 +352,7 @@ const searchPlaces = async (req, res) => {
     const biasKey = hasBias
       ? `${(Math.round(biasLat * 10) / 10).toFixed(1)}:${(Math.round(biasLng * 10) / 10).toFixed(1)}`
       : 'none';
-    const cacheKey = `placesearch:${encodeURIComponent(query.toLowerCase())}:${biasKey}`;
+    const cacheKey = `placesearch:v2:${encodeURIComponent(query.toLowerCase())}:${biasKey}`;
 
     const places = await withCache(cacheKey, 3600, async () => {
       if (apiKey) {
@@ -384,6 +384,55 @@ const searchPlaces = async (req, res) => {
           err.status = response.status;
           throw err;
         }
+      }
+
+      // Photon (Komoot) supports fuzzy / prefix autocomplete with lat/lon bias
+      const photonParams = new URLSearchParams({ q: query, limit: '15', lang: 'en' });
+      if (hasBias) {
+        photonParams.set('lat', String(biasLat));
+        photonParams.set('lon', String(biasLng));
+      }
+      try {
+        const pRes = await fetch(`https://photon.komoot.io/api/?${photonParams.toString()}`, {
+          headers: { 'User-Agent': 'ConzaApp/1.0' },
+        });
+        if (pRes.ok) {
+          const pData = await pRes.json();
+          const features = Array.isArray(pData.features) ? pData.features : [];
+          const mapped = features
+            .filter((f) => {
+              const cc = (f.properties?.countrycode || '').toUpperCase();
+              return !cc || cc === 'IN';
+            })
+            .map((f, i) => {
+              const pr = f.properties || {};
+              const coords = f.geometry?.coordinates || [];
+              const lng = parseFloat(coords[0]);
+              const lat = parseFloat(coords[1]);
+              const name = pr.name || pr.street || pr.district || pr.city || '';
+              const seen = new Set([name.toLowerCase()]);
+              const addrParts = [pr.street, pr.locality, pr.district, pr.city || pr.county, pr.state, pr.postcode]
+                .filter((part) => {
+                  if (!part) return false;
+                  const key = String(part).toLowerCase();
+                  if (seen.has(key)) return false;
+                  seen.add(key);
+                  return true;
+                });
+              return {
+                placeId:   `ph-${pr.osm_type || 'n'}${pr.osm_id || i}`,
+                name,
+                address:   addrParts.join(', '),
+                latitude:  lat,
+                longitude: lng,
+              };
+            })
+            .filter((p) => p.name && !isNaN(p.latitude) && !isNaN(p.longitude))
+            .slice(0, 8);
+          if (mapped.length > 0) return mapped;
+        }
+      } catch (_) {
+        // Fall back to Nominatim below
       }
 
       const nomParams = new URLSearchParams({
