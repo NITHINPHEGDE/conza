@@ -52,6 +52,10 @@ app.use('/api/workers',  authLimiter, authRoutes);
 app.use('/api/workers',  apiLimiter,  workerRoutes);
 app.use('/api/bookings', apiLimiter,  bookingRoutes);
 
+app.get('/', (req, res) =>
+  res.json({ success: true, status: 'ok', service: 'conza-bp-backend' })
+);
+
 app.get('/health', (req, res) =>
   res.json({ status: 'ok', env: process.env.NODE_ENV })
 );
