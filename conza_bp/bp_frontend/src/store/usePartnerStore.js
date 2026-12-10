@@ -34,12 +34,16 @@ const usePartnerStore = create((set, get) => ({
   worker: null,
 
   setWorker: (worker) => {
-    set({ worker });
+    const online = Boolean(worker?.isOnline);
+    set({ worker, isOnline: online });
     if (worker) {
       connectSocket();
       setTimeout(() => get().initSocketHandlers(), 300);
-      // Workers are always online — start location tracking immediately on login
-      setTimeout(() => startLocationTracking(), 500);
+      if (online) {
+        setTimeout(() => startLocationTracking(), 500);
+      } else {
+        stopLocationTracking();
+      }
 
       setTimeout(async () => {
         try {
@@ -60,6 +64,7 @@ const usePartnerStore = create((set, get) => ({
   },
 
   clearWorker: () => {
+    stopLocationTracking();
     set({ worker: null, isOnline: false, activeJob: null, activeJobId: null });
     AsyncStorage.removeItem('activeJobId');
   },
@@ -87,27 +92,39 @@ const usePartnerStore = create((set, get) => ({
 
   toggleOnline: async () => {
     if (get().isTogglingOnline) return; // debounce double-taps
-    set({ isTogglingOnline: true, toggleDirection: 'going_online' });
+    const nextOnline = !get().isOnline;
+    set({
+      isTogglingOnline: true,
+      toggleDirection: nextOnline ? 'going_online' : 'going_offline',
+    });
     try {
       const data = await toggleOnlineAPI();
-      // Workers are always online — ignore server response if it says offline
-      set({ isOnline: true });
-      await startLocationTracking();
+      const finalOnline = data?.isOnline !== undefined ? Boolean(data.isOnline) : nextOnline;
+      set({ isOnline: finalOnline });
+      if (finalOnline) {
+        await startLocationTracking();
+      } else {
+        stopLocationTracking();
+      }
       set((state) => ({
-        worker: state.worker ? { ...state.worker, isOnline: true } : state.worker,
+        worker: state.worker ? { ...state.worker, isOnline: finalOnline } : state.worker,
       }));
     } catch (err) {
       console.error('[Store] toggleOnline failed:', err.message);
-      throw err;
+      showAppAlert('Error', err?.response?.data?.message || err?.message || 'Could not update status.');
     } finally {
       set({ isTogglingOnline: false, toggleDirection: null });
     }
   },
 
   syncOnlineState: (isOnline) => {
-    // Workers are always online — only allow going online, never offline
-    set({ isOnline: true });
-    startLocationTracking();
+    const online = Boolean(isOnline);
+    set({ isOnline: online });
+    if (online) {
+      startLocationTracking();
+    } else {
+      stopLocationTracking();
+    }
   },
 
   // ── Requests ───────────────────────────────────────────────────────────

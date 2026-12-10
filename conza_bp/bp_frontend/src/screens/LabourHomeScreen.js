@@ -76,8 +76,9 @@ const OnlineToggle = React.memo(({ isOnline, isToggling, toggleDirection, onPres
 
   return (
     <TouchableOpacity
-      activeOpacity={1}
-      disabled={true}
+      activeOpacity={0.75}
+      disabled={isToggling}
+      onPress={onPress}
       style={toggleStyles.hitArea}
     >
       <View style={[toggleStyles.badge, { backgroundColor: badgeBg, borderColor: badgeBorder }]}>

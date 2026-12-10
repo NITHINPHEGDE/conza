@@ -316,6 +316,16 @@ const MOVE_CACHE_BUST_THRESHOLD_M = 100;
 
 const updateWorkerLocation = async (workerId, latitude, longitude) => {
   const workerIdStr = workerId.toString();
+  const existing = await Worker.findById(workerId)
+    .select('location lastLocationAt isOnline categories')
+    .lean();
+  if (!existing) throw new AppError('Worker not found.', 404);
+
+  // Do not let an in-flight location ping flip an offline worker back online
+  if (!existing.isOnline) {
+    return Worker.findById(workerId).select('-password');
+  }
+
   let buffered = false;
 
   try {
@@ -326,11 +336,6 @@ const updateWorkerLocation = async (workerId, latitude, longitude) => {
   } catch (redisErr) {
     console.warn('[BP] Redis geo buffer unavailable, writing directly to MongoDB:', redisErr.message);
   }
-
-  const existing = await Worker.findById(workerId)
-    .select('location lastLocationAt isOnline categories')
-    .lean();
-  if (!existing) throw new AppError('Worker not found.', 404);
 
   const [storedLng, storedLat] = existing.location?.coordinates || [0, 0];
   const isAtOrigin = storedLng === 0 && storedLat === 0;

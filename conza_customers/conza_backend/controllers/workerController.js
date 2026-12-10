@@ -79,6 +79,7 @@ const getNearbyWorkers = async (req, res) => {
 
       const report = workers.map((w) => {
         const reasons = [];
+        if (w.isOnline !== true)     reasons.push('isOnline is false');
         if (w.isAvailable === false)  reasons.push('isAvailable is false');
         if (w.status === 'suspended') reasons.push('status is suspended');
         if (w.isVerified !== true)    reasons.push(`isVerified=${w.isVerified} (needs true)`);
@@ -148,6 +149,7 @@ const getNearbyWorkers = async (req, res) => {
     // Fallback when coordinates are omitted
     if (!hasLat || !hasLng) {
       const safeQuery = {
+        isOnline:    true,
         isAvailable: { $ne: false },
         status:      { $not: { $eq: 'suspended' } },
         isVerified:  true,
@@ -214,7 +216,8 @@ const getNearbyWorkers = async (req, res) => {
           profileImage: w.profileImage,
         };
       });
-      return res.json({ success: true, count: mapped.length, workers: mapped });
+      const onlineWorkers = mapped.filter((w) => w.isOnline);
+      return res.json({ success: true, count: onlineWorkers.length, workers: onlineWorkers });
     }
 
     // ── Geospatial location search ───────────────────────────────────────────
@@ -224,6 +227,7 @@ const getNearbyWorkers = async (req, res) => {
     const R = EARTH_RADIUS_KM;
 
     const baseFilter = {
+      isOnline:    true,
       isAvailable: { $ne: false },
       status:      { $not: { $eq: 'suspended' } },
       isVerified:  true,
@@ -336,6 +340,7 @@ const getNearbyWorkers = async (req, res) => {
 
         if (distKm <= allowedRadius) {
           const isOnline = onlineMap.get(w._id.toString()) ?? false;
+          if (!isOnline) continue;
           results.push({
             id:           w._id,
             _id:          w._id,
@@ -396,6 +401,7 @@ const getCategories = async (req, res) => {
 
         const EARTH_RADIUS_KM = 6371;
         const baseFilter = {
+          isOnline:    true,
           isAvailable: { $ne: false },
           status:      { $not: { $eq: 'suspended' } },
           isVerified:  true,
@@ -481,6 +487,7 @@ const searchWorkers = async (req, res) => {
     const doSearch = async () => {
       const filter = {
         $text:       { $search: q },
+        isOnline:    true,
         isAvailable: { $ne: false },
         status:      { $not: { $eq: 'suspended' } },
         isVerified:  true,
