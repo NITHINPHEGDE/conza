@@ -11,18 +11,14 @@ const signup = async (req, res) => {
   try {
     const { fullName, username, phone, email, password, latitude, longitude, locationText } = req.body;
 
-    if (!fullName || !username || !phone || !password) {
-      return res.status(400).json({ success: false, message: 'fullName, username, phone, and password are required' });
+    if (!fullName || !phone || !password) {
+      return res.status(400).json({ success: false, message: 'fullName, phone, and password are required' });
     }
 
-    const existing = await User.findOne({
-      $or: [{ phone }, { username: username.toLowerCase() }],
-    }).lean();
+    const existing = await User.findOne({ phone }).lean();
 
     if (existing) {
-      if (existing.phone === phone)
-        return res.status(400).json({ success: false, message: 'Phone number already registered' });
-      return res.status(400).json({ success: false, message: 'Username already taken' });
+      return res.status(400).json({ success: false, message: 'Phone number already registered' });
     }
 
     const coords = (latitude && longitude)
@@ -31,7 +27,7 @@ const signup = async (req, res) => {
 
     const user = await User.create({
       fullName,
-      username,
+      ...(username ? { username } : {}),
       phone,
       email: email || undefined,
       password,

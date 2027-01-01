@@ -32,7 +32,7 @@ export const useAuth = () => {
   const setUserProfile        = useAppStore((s) => s.setUserProfile);
 
   // ── Signup ─────────────────────────────────────────────────────────────────
-  const signup = async ({ fullName, username, phone, email, password }) => {
+  const signup = async ({ fullName, phone, email, password }) => {
     try {
       setLoading(true);
       setError(null);
@@ -53,7 +53,7 @@ export const useAuth = () => {
 
       await useAppStore.getState().resetUserSession();
       const data = await authAPI.signup({
-        fullName, username, phone, email, password,
+        fullName, phone, email, password,
         latitude, longitude, locationText,
       });
 

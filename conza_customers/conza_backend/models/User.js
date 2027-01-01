@@ -26,7 +26,7 @@ const userSchema = new mongoose.Schema(
     fullName: { type: String, required: true, trim: true },
 
     username: {
-      type: String, required: true, unique: true, trim: true, lowercase: true,
+      type: String, unique: true, sparse: true, trim: true, lowercase: true,
     },
 
     phone: { type: String, required: true, unique: true, trim: true },

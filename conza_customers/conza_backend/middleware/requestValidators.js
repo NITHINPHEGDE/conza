@@ -72,7 +72,6 @@ const bodyCoordinateValidation = [
 const authValidation = {
   signup: [
     body('fullName').trim().notEmpty().withMessage('Full name is required'),
-    body('username').trim().notEmpty().isLength({ min: 3, max: 30 }).withMessage('Username must be 3-30 characters'),
     body('phone').trim().matches(/^[0-9]{10}$/).withMessage('Phone must be a 10-digit number'),
     body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
     body('email').optional().isEmail().withMessage('Invalid email address'),

@@ -20,6 +20,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { colors } from '../theme/colors';
 import { authAPI } from '../api/authAPI';
 import { placesAPI } from '../api/placesAPI';
+import MapPickerModal from './MapPickerModal';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 const LABEL_PRESETS = [
@@ -108,6 +109,7 @@ const AddressForm = React.memo(({
 
   // ── Other-location search (Google Places) ──
   const pickedRef = useRef(false);
+  const [mapPickerOpen,       setMapPickerOpen]       = useState(false);
   const [pickerOpen,          setPickerOpen]          = useState(false);
   const [placeQuery,          setPlaceQuery]          = useState('');
   const [placeResults,        setPlaceResults]        = useState([]);
@@ -221,6 +223,49 @@ const AddressForm = React.memo(({
       setGeocodeLoading(false);
     }
   }, [prefillLat, prefillLng, prefillAddress, closePicker]);
+
+  const handleMapConfirm = useCallback(async ({ latitude, longitude, addressData, formattedAddress }) => {
+    setMapPickerOpen(false);
+    pickedRef.current = true;
+    latRef.current = latitude;
+    lngRef.current = longitude;
+    closePicker();
+    if (addressData) {
+      setHouseNo(addressData.houseNumber || '');
+      setBuilding(addressData.houseName || '');
+      setStreet(addressData.street || '');
+      setArea(addressData.area || '');
+      setCity(addressData.city || addressData.district || '');
+      setDistrict(addressData.district || '');
+      setState(addressData.state || '');
+      setPincode(addressData.pincode || '');
+      setLocationDisplay(addressData.fullAddress || formattedAddress || '');
+      setGeocodeLoading(false);
+      return;
+    }
+    setGeocodeLoading(true);
+    try {
+      const data = await authAPI.reverseGeocode(latitude, longitude);
+      if (data.success && data.address) {
+        const a = data.address;
+        setHouseNo(a.houseNumber || '');
+        setBuilding(a.houseName || '');
+        setStreet(a.street || '');
+        setArea(a.area || '');
+        setCity(a.city || a.district || '');
+        setDistrict(a.district || '');
+        setState(a.state || '');
+        setPincode(a.pincode || '');
+        setLocationDisplay(a.fullAddress || `${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+      } else {
+        setLocationDisplay(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+      }
+    } catch (_) {
+      setLocationDisplay(`${latitude.toFixed(5)}, ${longitude.toFixed(5)}`);
+    } finally {
+      setGeocodeLoading(false);
+    }
+  }, [closePicker]);
 
   // Run reverse geocode on mount when we have coordinates
   useEffect(() => {
@@ -390,15 +435,36 @@ const AddressForm = React.memo(({
         </View>
       </View>
 
-      {/* ── Add other location ── */}
-      <TouchableOpacity
-        style={styles.addOtherBtn}
-        onPress={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
-        activeOpacity={0.75}
-      >
-        <MaterialCommunityIcons name="map-search-outline" size={18} color={colors.accentAmber} />
-        <Text style={styles.addOtherText}>{pickerOpen ? 'Close search' : 'Add other location'}</Text>
-      </TouchableOpacity>
+      {/* ── Add other location / Select from Maps ── */}
+      <View style={styles.locationActionsRow}>
+        <TouchableOpacity
+          style={[styles.addOtherBtn, { flex: 1 }]}
+          onPress={() => (pickerOpen ? closePicker() : setPickerOpen(true))}
+          activeOpacity={0.75}
+        >
+          <MaterialCommunityIcons name="map-search-outline" size={18} color={colors.accentAmber} />
+          <Text style={styles.addOtherText} numberOfLines={1}>
+            {pickerOpen ? 'Close search' : 'Search location'}
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.addOtherBtn, { flex: 1 }]}
+          onPress={() => { closePicker(); setMapPickerOpen(true); }}
+          activeOpacity={0.75}
+        >
+          <MaterialCommunityIcons name="map-marker-radius-outline" size={18} color={colors.accentAmber} />
+          <Text style={styles.addOtherText} numberOfLines={1}>Select from Maps</Text>
+        </TouchableOpacity>
+      </View>
+
+      <MapPickerModal
+        visible={mapPickerOpen}
+        initialLat={latRef.current}
+        initialLng={lngRef.current}
+        onClose={() => setMapPickerOpen(false)}
+        onConfirm={handleMapConfirm}
+      />
 
       {!initial && !pickerOpen && pickedRef.current && prefillLat != null && prefillLng != null && (
         <TouchableOpacity style={styles.useCurrentBtn} onPress={handleUseCurrentLocation} activeOpacity={0.75}>
@@ -1229,19 +1295,24 @@ const styles = StyleSheet.create({
 
   // save button
   // ── Add other location ──
+  locationActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 10,
+    marginBottom: 6,
+  },
   addOtherBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
     paddingVertical: 12,
+    paddingHorizontal: 10,
     borderRadius: 14,
     borderWidth: 1.5,
     borderStyle: 'dashed',
     borderColor: colors.accentYellow,
     backgroundColor: colors.accentYellowSoft,
-    marginTop: 10,
-    marginBottom: 6,
   },
   addOtherText: {
     fontSize: 14,
