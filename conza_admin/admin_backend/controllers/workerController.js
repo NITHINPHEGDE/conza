@@ -13,6 +13,7 @@ exports.getWorkers = async (req, res, next) => {
       query.$or = [
         { fullName: { $regex: search, $options: 'i' } },
         { phone: { $regex: search, $options: 'i' } },
+        { labourId: { $regex: search, $options: 'i' } },
       ]
     }
     if (status && status !== 'all') query.status = status

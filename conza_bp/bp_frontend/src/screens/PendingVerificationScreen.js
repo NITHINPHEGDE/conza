@@ -17,6 +17,7 @@ const SUPPORT_EMAIL = 'nr.conza@gmail.com';
 const PendingVerificationScreen = ({ navigation }) => {
   const clearWorker = usePartnerStore((s) => s.clearWorker);
   const setWorker   = usePartnerStore((s) => s.setWorker);
+  const worker      = usePartnerStore((s) => s.worker);
   const [checking, setChecking] = React.useState(false);
 
   // Poll in the background too, so the moment admin verifies, the worker is
@@ -53,6 +54,11 @@ const PendingVerificationScreen = ({ navigation }) => {
           <Text style={styles.icon}>⏳</Text>
         </View>
         <Text style={styles.title}>Verification Pending</Text>
+        {!!worker?.labourId && (
+          <View style={styles.labourIdBadge}>
+            <Text style={styles.labourIdText}>Labour ID: {worker.labourId.toUpperCase()}</Text>
+          </View>
+        )}
         <Text style={styles.subtitle}>
           Your account is under admin review. You'll get full access to receive job
           requests, go online, and use the app as soon as your profile is verified.
@@ -87,6 +93,16 @@ const styles = StyleSheet.create({
   },
   icon:      { fontSize: 40 },
   title:     { fontSize: 22, fontWeight: '800', color: colors.textPrimary, textAlign: 'center', marginBottom: 10 },
+  labourIdBadge: {
+    backgroundColor: colors.accentYellowSoft || '#FFF6DA',
+    borderWidth: 1,
+    borderColor: colors.accentYellow || '#F59E0B',
+    borderRadius: 20,
+    paddingVertical: 5,
+    paddingHorizontal: 14,
+    marginBottom: 14,
+  },
+  labourIdText: { fontSize: 13, fontWeight: '800', color: colors.accentAmber, letterSpacing: 0.6 },
   subtitle:  { fontSize: 14, color: colors.textSecondary, textAlign: 'center', lineHeight: 20, marginBottom: 28 },
   contactLabel: { fontSize: 12, fontWeight: '700', color: colors.textMuted, letterSpacing: 0.5, textTransform: 'uppercase' },
   contactEmail: { fontSize: 16, fontWeight: '700', color: colors.accentAmber, marginTop: 6, marginBottom: 28 },

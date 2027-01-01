@@ -44,6 +44,9 @@ const signupRules = [
   // checked in workerService.validateSkillsSelection() — skills are
   // admin-managed per category and change over time.
   body('locationText').trim().notEmpty().withMessage('Location is required.'),
+  body('govtDocumentImage')
+    .trim().notEmpty().withMessage('Government document for proof is required.')
+    .isURL({ protocols: ['http', 'https'], require_protocol: true }).withMessage('Invalid government document URL.'),
   body('email').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('Invalid email address.'),
   // Pricing (minCharge / baseCharge / perDayCharge) is admin-managed per
   // category and is no longer accepted from the sign-up form — see

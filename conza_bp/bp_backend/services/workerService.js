@@ -1,5 +1,6 @@
 // bp_backend/services/workerService.js
 const Worker           = require('../models/Worker');
+const Counter          = require('../models/Counter');
 const ServiceCategory  = require('../models/ServiceCategory');
 const AppError         = require('../utils/AppError');
 const generateToken    = require('../utils/generateToken');
@@ -164,12 +165,25 @@ const validateSkillsSelection = async (skills, categoryNames) => {
   return list;
 };
 
+const generateLabourId = async () => {
+  const counter = await Counter.findByIdAndUpdate(
+    'labourId',
+    { $inc: { seq: 1 } },
+    { new: true, upsert: true }
+  );
+  return `cbl${String(counter.seq).padStart(4, '0')}`;
+};
+
 const signUpWorker = async (data) => {
   const {
     fullName, username, password, phone, email,
     categories, skills, locationText,
-    experience, bio, profileImage,
+    experience, bio, profileImage, govtDocumentImage,
   } = data;
+
+  if (!govtDocumentImage) {
+    throw new AppError('Government document for proof is required.', 400);
+  }
 
   const existing = await Worker.findOne({
     $or: [
@@ -190,8 +204,10 @@ const signUpWorker = async (data) => {
 
   const categoriesArray = await resolveCategoriesArray(categories);
   const validatedSkills = await validateSkillsSelection(skills, categoriesArray.map((c) => c.name));
+  const labourId        = await generateLabourId();
 
   const worker = await Worker.create({
+    labourId,
     fullName,
     username: username.toLowerCase(),
     password,
@@ -203,6 +219,7 @@ const signUpWorker = async (data) => {
     experience: experience ? parseInt(experience) : null,
     bio: bio || '',
     profileImage: profileImage || null,
+    govtDocumentImage,
     isOnline: true,
   });
 
@@ -242,6 +259,7 @@ const loginWorker = async (identifier, password) => {
       { phone: identifier },
       { username: identifier.toLowerCase() },
       { email: identifier.toLowerCase() },
+      { labourId: identifier.toLowerCase() },
     ],
   });
 
@@ -254,9 +272,15 @@ const loginWorker = async (identifier, password) => {
     throw new AppError('Incorrect password.', 401);
   }
 
+  let needsSave = false;
+  if (!worker.labourId) {
+    worker.labourId = await generateLabourId();
+    needsSave = true;
+  }
+
   if (worker.status !== 'suspended') {
     worker.isOnline = true;
-    await worker.save();
+    needsSave = true;
     try {
       const redis = getRedis();
       await redis.set(`worker:heartbeat:${worker._id.toString()}`, '1', 'EX', HEARTBEAT_TTL);
@@ -266,6 +290,10 @@ const loginWorker = async (identifier, password) => {
     await invalidateWorkerCache((worker.categories || []).map((c) => c.name));
   }
 
+  if (needsSave) {
+    await worker.save();
+  }
+
   const token = generateToken(worker._id);
   return { worker: worker.toSafeObject(), token };
 };
@@ -273,6 +301,10 @@ const loginWorker = async (identifier, password) => {
 const getWorkerProfile = async (workerId) => {
   const worker = await Worker.findById(workerId).select('-password');
   if (!worker) throw new AppError('Worker not found.', 404);
+  if (!worker.labourId) {
+    worker.labourId = await generateLabourId();
+    await worker.save();
+  }
   return worker;
 };
 

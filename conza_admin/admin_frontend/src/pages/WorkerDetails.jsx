@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, HardHat, Phone, Mail, MapPin, Star, Calendar, CheckCircle, XCircle, Wallet, Briefcase, ShieldCheck, IndianRupee } from 'lucide-react'
+import { ArrowLeft, HardHat, Phone, Mail, MapPin, Star, Calendar, CheckCircle, XCircle, Wallet, Briefcase, ShieldCheck, IndianRupee, CreditCard, ExternalLink } from 'lucide-react'
 import useWorkerStore from '../store/workers/useWorkerStore'
 import workerService from '../services/workerService'
 import StatusBadge from '../components/common/StatusBadge'
@@ -36,6 +36,11 @@ export default function WorkerDetails() {
         <div className="flex items-center gap-4">
           <Link to="/workers"><Button variant="ghost" size="sm"><ArrowLeft size={18} /></Button></Link>
           <h1 className="text-2xl font-bold text-textPrimary">{worker.fullName}</h1>
+          {worker.labourId && (
+            <span className="px-2.5 py-1 bg-accentYellowSoft border border-accentYellow/40 rounded-full text-xs font-bold text-accentAmber uppercase tracking-wide">
+              {worker.labourId}
+            </span>
+          )}
           <StatusBadge status={worker.status} />
           {worker.isOnline && <StatusBadge status="online" label="Online" />}
         </div>
@@ -59,6 +64,13 @@ export default function WorkerDetails() {
           <div className="bg-surface rounded-xl border border-border p-6">
             <h3 className="text-lg font-semibold text-textPrimary mb-4">Profile Information</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="flex items-center gap-3">
+                <CreditCard size={18} className="text-textMuted" />
+                <div>
+                  <p className="text-xs text-textMuted">Labour ID</p>
+                  <p className="text-sm font-semibold text-textPrimary uppercase">{worker.labourId || 'Not assigned'}</p>
+                </div>
+              </div>
               <div className="flex items-center gap-3">
                 <HardHat size={18} className="text-textMuted" />
                 <div>
@@ -157,6 +169,44 @@ export default function WorkerDetails() {
                   </div>
                 </div>
               ))}
+            </div>
+
+            <div className="mt-6 pt-5 border-t border-border">
+              {(() => {
+                const govtDocUrl = worker.govtDocumentImage || worker.aadhaarCardImage
+                return (
+                  <>
+                    <div className="flex items-center justify-between mb-3">
+                      <div className="flex items-center gap-2">
+                        <CreditCard size={18} className="text-accentAmber" />
+                        <h4 className="text-sm font-semibold text-textPrimary">Uploaded Government Document (Proof)</h4>
+                      </div>
+                      {govtDocUrl && (
+                        <a
+                          href={govtDocUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-accentAmber hover:underline"
+                        >
+                          View Full Image
+                          <ExternalLink size={12} />
+                        </a>
+                      )}
+                    </div>
+                    {govtDocUrl ? (
+                      <a href={govtDocUrl} target="_blank" rel="noopener noreferrer" className="block max-w-md rounded-lg overflow-hidden border border-border hover:opacity-95 transition-opacity">
+                        <img
+                          src={govtDocUrl}
+                          alt={`${worker.fullName} Government Document`}
+                          className="w-full h-56 object-contain bg-surfaceElevated"
+                        />
+                      </a>
+                    ) : (
+                      <p className="text-sm text-textMuted">No government document uploaded.</p>
+                    )}
+                  </>
+                )
+              })()}
             </div>
           </div>
         </div>

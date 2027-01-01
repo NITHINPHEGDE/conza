@@ -17,13 +17,15 @@ const workerCategorySchema = new mongoose.Schema(
 
 const workerSchema = new mongoose.Schema(
   {
+    labourId:     { type: String, unique: true, sparse: true, trim: true, lowercase: true },
     fullName:     { type: String, required: true, trim: true },
     username:     { type: String, required: true, unique: true, trim: true, lowercase: true },
     password:     { type: String, required: true, minlength: 6 },
     phone:        { type: String, required: true, unique: true, trim: true },
     email:        { type: String, unique: true, sparse: true, trim: true, lowercase: true },
 
-    profileImage: { type: String, default: null },
+    profileImage:      { type: String, default: null },
+    govtDocumentImage: { type: String, default: null },
 
     // Categories are dynamic — each validated against the ServiceCategory
     // collection in workerService.signUpWorker()/updateWorkerCategories().

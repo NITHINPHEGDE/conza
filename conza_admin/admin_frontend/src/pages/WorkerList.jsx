@@ -30,7 +30,7 @@ export default function WorkerList() {
     return displayedWorkers.filter((w) => {
       if (filters.status !== 'all' && w.status !== filters.status) return false
       if (filters.category !== 'all' && !(w.categories || []).some((c) => c.name === filters.category)) return false
-      if (filters.search && !w.fullName?.toLowerCase().includes(filters.search.toLowerCase()) && !w.phone?.includes(filters.search)) return false
+      if (filters.search && !w.fullName?.toLowerCase().includes(filters.search.toLowerCase()) && !w.phone?.includes(filters.search) && !w.labourId?.toLowerCase().includes(filters.search.toLowerCase())) return false
       return true
     })
   }
@@ -58,7 +58,9 @@ export default function WorkerList() {
         </div>
         <div>
           <p className="font-medium text-textPrimary">{row.fullName}</p>
-          <p className="text-xs text-textMuted">{row.phone}</p>
+          <p className="text-xs text-textMuted">
+            {row.labourId ? `${row.labourId.toUpperCase()} · ` : ''}{row.phone}
+          </p>
         </div>
       </div>
     )},

@@ -8,7 +8,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import * as ImagePicker from 'expo-image-picker';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import usePartnerStore from '../store/usePartnerStore';
-import { logout } from '../services/authService';
+import { logout, getMe } from '../services/authService';
 import { stopLocationTracking } from '../services/locationService';
 import { uploadImageToCloudinary } from '../utils/cloudinary';
 import { colors } from '../theme/colors';
@@ -256,6 +256,7 @@ const ProfileScreen = ({ navigation }) => {
   const todaysEarnings = usePartnerStore((s) => s.todaysEarnings);
   const rating        = usePartnerStore((s) => s.worker?.rating ?? 5.0);
   const updateProfile = usePartnerStore((s) => s.updateWorkerProfile);
+  const setWorker     = usePartnerStore((s) => s.setWorker);
   const [editVisible, setEditVisible] = useState(false);
 
   // Reviews & ratings left by customers — pulled from the shared reviews
@@ -266,6 +267,10 @@ const ProfileScreen = ({ navigation }) => {
   useEffect(() => {
     let isMounted = true;
     (async () => {
+      if (!profile.labourId) {
+        const fresh = await getMe();
+        if (isMounted && fresh) setWorker(fresh);
+      }
       try {
         const res = await getMyReviewsAPI();
         if (isMounted) setReviews(res.reviews || []);
@@ -322,6 +327,13 @@ const ProfileScreen = ({ navigation }) => {
             </LinearGradient>
           )}
           <Text style={styles.userName}>{profile.fullName || profile.name || 'Worker'}</Text>
+          {!!profile.labourId && (
+            <View style={{ backgroundColor: colors.accentYellowSoft, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 12, marginTop: 4, marginBottom: 2, borderWidth: 1, borderColor: colors.accentYellow }}>
+              <Text style={{ fontSize: 12, fontWeight: '800', color: colors.accentAmber, letterSpacing: 0.5 }}>
+                ID: {profile.labourId.toUpperCase()}
+              </Text>
+            </View>
+          )}
           <View style={styles.userMetaRow}>
             <MaterialCommunityIcons name="star" size={13} color={colors.accentAmber} />
             <Text style={styles.userCategory}>{rating.toFixed(1)} · {profile.category || ''}</Text>
@@ -343,9 +355,12 @@ const ProfileScreen = ({ navigation }) => {
         </View>
 
         {/* Profile Info */}
-        {(profile.locationText || profile.bio || profile.experience != null) && (
+        {(profile.labourId || profile.locationText || profile.bio || profile.experience != null) && (
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>My Info</Text>
+            {!!profile.labourId && (
+              <MenuItem icon="card-account-details-outline" label="Labour ID" sub={profile.labourId.toUpperCase()} />
+            )}
             {!!profile.locationText && (
               <MenuItem icon="map-marker-outline" label="Service Areas" sub={profile.locationText} />
             )}

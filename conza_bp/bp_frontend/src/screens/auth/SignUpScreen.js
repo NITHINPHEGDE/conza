@@ -94,7 +94,7 @@ const SignUpScreen = ({ navigation }) => {
     fullName: '', username: '', password: '', confirmPassword: '',
     phone: '', categories: [], skills: [],
     location: '', experience: '', bio: '', availability: true,
-    email: '', profileImage: null,
+    email: '', profileImage: null, govtDocumentImage: null,
   });
 
   const [errors, setErrors]         = useState({});
@@ -102,6 +102,7 @@ const SignUpScreen = ({ navigation }) => {
   const [showPass, setShowPass]     = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [imgUploading, setImgUploading] = useState(false);
+  const [docUploading, setDocUploading] = useState(false);
 
   const [categories, setCategories]         = useState([]);
   const [categoriesLoading, setCategoriesLoading] = useState(true);
@@ -198,6 +199,34 @@ const SignUpScreen = ({ navigation }) => {
     }
   }, []);
 
+  // ── Government Document picker ──────────────────────────────────────────────
+  const pickGovtDocument = useCallback(async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== 'granted') {
+      Alert.alert('Permission needed', 'Allow photo access to upload your government document.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [16, 10],
+      quality: 0.85,
+    });
+    if (!result.canceled && result.assets[0]) {
+      setDocUploading(true);
+      try {
+        const url = await uploadImageToCloudinary(result.assets[0].uri);
+        setForm((prev) => ({ ...prev, govtDocumentImage: url }));
+        setErrors((prev) => ({ ...prev, govtDocumentImage: undefined }));
+      } catch (err) {
+        console.error('[SignUp] Govt document pick/upload error:', err);
+        Alert.alert('Upload failed', err.message || 'Could not upload government document. Please try again.');
+      } finally {
+        setDocUploading(false);
+      }
+    }
+  }, []);
+
   // ── Skills ──────────────────────────────────────────────────────────────────
   // Skills are admin-defined per category (no free text) — the partner
   // taps to select/deselect from the skills offered by whichever
@@ -242,6 +271,8 @@ const SignUpScreen = ({ navigation }) => {
     if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email))
       e.email = 'Enter a valid email address.';
 
+    if (!form.govtDocumentImage) e.govtDocumentImage = 'Government document for proof is required.';
+
     setErrors(e);
     return Object.keys(e).length === 0;
   }, [form]);
@@ -265,9 +296,10 @@ const SignUpScreen = ({ navigation }) => {
         experience:  form.experience ? Number(form.experience) : null,
         bio:         form.bio.trim(),
         availability:form.availability,
-        email:       form.email.trim() || null,
-        profileImage:form.profileImage,
-        rating:      5.0,
+        email:             form.email.trim() || null,
+        profileImage:      form.profileImage,
+        govtDocumentImage: form.govtDocumentImage,
+        rating:            5.0,
         totalJobs:   0,
         memberSince: new Date().toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }),
       });
@@ -279,6 +311,7 @@ const SignUpScreen = ({ navigation }) => {
       if (msg.toLowerCase().includes('phone'))    setErrors({ phone: msg });
       else if (msg.toLowerCase().includes('username')) setErrors({ username: msg });
       else if (msg.toLowerCase().includes('email'))    setErrors({ email: msg });
+      else if (msg.toLowerCase().includes('document') || msg.toLowerCase().includes('proof')) setErrors({ govtDocumentImage: msg });
       else Alert.alert('Sign Up Failed', msg);
       scrollRef.current?.scrollTo({ y: 0, animated: true });
     } finally {
@@ -468,6 +501,39 @@ const SignUpScreen = ({ navigation }) => {
           <Field label="Experience (in years)" value={form.experience} onChangeText={set('experience')} placeholder="e.g. 5" keyboardType="numeric" error={errors.experience} optional />
           <Field label="Bio / Description" value={form.bio} onChangeText={set('bio')} placeholder="Tell customers about your work and expertise..." multiline numberOfLines={4} optional />
 
+          {/* ── Government Document for Proof (Mandatory) ──────────────── */}
+          <SectionHeader
+            title="Government Document for Proof *"
+            subtitle="Mandatory for verification and admin approval (e.g. Aadhaar, PAN, Voter ID, Driving Licence)"
+          />
+          <View style={styles.docSection}>
+            <TouchableOpacity
+              onPress={pickGovtDocument}
+              activeOpacity={0.85}
+              style={[styles.docBtn, errors.govtDocumentImage && styles.docBtnError]}
+            >
+              {docUploading ? (
+                <View style={styles.photoPlaceholder}>
+                  <ActivityIndicator color={colors.accentAmber} />
+                  <Text style={styles.photoHint}>Uploading Document...</Text>
+                </View>
+              ) : form.govtDocumentImage ? (
+                <Image source={{ uri: form.govtDocumentImage }} style={styles.docImage} resizeMode="cover" />
+              ) : (
+                <View style={styles.photoPlaceholder}>
+                  <Text style={styles.photoIcon}>🪪</Text>
+                  <Text style={styles.photoHint}>Tap to upload Government Document (Required)</Text>
+                </View>
+              )}
+            </TouchableOpacity>
+            {form.govtDocumentImage && (
+              <TouchableOpacity onPress={pickGovtDocument} style={styles.changePhotoBtn}>
+                <Text style={styles.changePhotoText}>Change Document</Text>
+              </TouchableOpacity>
+            )}
+            {errors.govtDocumentImage && <Text style={fStyles.errorText}>{errors.govtDocumentImage}</Text>}
+          </View>
+
           {/* Availability */}
           <View style={styles.availRow}>
             <View>
@@ -489,12 +555,12 @@ const SignUpScreen = ({ navigation }) => {
           <TouchableOpacity
             onPress={handleSubmit}
             activeOpacity={0.88}
-            disabled={loading || imgUploading}
+            disabled={loading || imgUploading || docUploading}
             style={styles.submitWrap}
           >
             <LinearGradient
               colors={
-                loading || imgUploading
+                loading || imgUploading || docUploading
                   ? [colors.surfaceElevated, colors.border]
                   : [colors.gradientStart, colors.gradientEnd]
               }
@@ -537,6 +603,10 @@ const styles = StyleSheet.create({
   photoHint:      { fontSize: 12, fontWeight: '600', color: colors.accentAmber },
   changePhotoBtn: { marginTop: 12, paddingVertical: 6, paddingHorizontal: 16, borderRadius: 10, borderWidth: 1, borderColor: colors.accentYellow, backgroundColor: colors.accentYellowSoft },
   changePhotoText:{ fontSize: 12, fontWeight: '700', color: colors.accentAmber },
+  docSection:     { alignItems: 'center', marginBottom: 24 },
+  docBtn:         { width: '100%', height: 180, borderRadius: 16, overflow: 'hidden', borderWidth: 2, borderColor: colors.accentYellow, borderStyle: 'dashed' },
+  docBtnError:    { borderColor: colors.danger },
+  docImage:       { width: '100%', height: '100%' },
   eyeBtn:         { padding: 8 },
   eyeText:        { fontSize: 18 },
   categoryGrid:   { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4 },
