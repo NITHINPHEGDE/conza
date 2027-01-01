@@ -1,154 +1,77 @@
 import React from 'react';
-import { View, StyleSheet, useWindowDimensions } from 'react-native';
-import Svg, { Path, Rect, Line, Polygon } from 'react-native-svg';
+import Svg, { Path, G } from 'react-native-svg';
 
-// ── Brand Logo: Crane + Buildings (matches reference illustration) ──────────
-export const ConzaBrandMark = ({ width = 56, height = 52 }) => (
-  <Svg width={width} height={height} viewBox="0 0 64 58" fill="none">
-    {/* Ground baseline */}
-    <Line x1="4" y1="54" x2="60" y2="54" stroke="#1A1814" strokeWidth="2.2" strokeLinecap="round" />
+const INK = '#1D2024';
+const GOLD = '#F8BB32';
 
-    {/* Tall building (behind-right) */}
-    <Polygon points="28,54 28,28 40,21 40,54" fill="#FFFFFF" stroke="#1A1814" strokeWidth="1.8" strokeLinejoin="round" />
-    <Polygon points="34,54 34,25 40,21 40,54" fill="#F6B91E" stroke="#1A1814" strokeWidth="1.8" strokeLinejoin="round" />
-    <Line x1="31" y1="33" x2="31" y2="49" stroke="#1A1814" strokeWidth="1.3" />
-
-    {/* Medium building (front-right) */}
-    <Polygon points="40,54 40,34 50,30 50,54" fill="#F6B91E" stroke="#1A1814" strokeWidth="1.8" strokeLinejoin="round" />
-    <Rect x="50" y="39" width="6" height="15" fill="#FFFFFF" stroke="#1A1814" strokeWidth="1.8" strokeLinejoin="round" />
-    <Line x1="53" y1="43" x2="53" y2="50" stroke="#1A1814" strokeWidth="1.2" />
-
-    {/* Crane mast (left) */}
-    <Rect x="11" y="16" width="6" height="38" fill="#FFFFFF" stroke="#1A1814" strokeWidth="1.8" />
-    <Line x1="11" y1="22" x2="17" y2="29" stroke="#1A1814" strokeWidth="1.3" />
-    <Line x1="17" y1="22" x2="11" y2="29" stroke="#1A1814" strokeWidth="1.3" />
-    <Line x1="11" y1="30" x2="17" y2="37" stroke="#1A1814" strokeWidth="1.3" />
-    <Line x1="17" y1="30" x2="11" y2="37" stroke="#1A1814" strokeWidth="1.3" />
-    <Line x1="11" y1="38" x2="17" y2="45" stroke="#1A1814" strokeWidth="1.3" />
-    <Line x1="17" y1="38" x2="11" y2="45" stroke="#1A1814" strokeWidth="1.3" />
-    <Line x1="11" y1="46" x2="17" y2="53" stroke="#1A1814" strokeWidth="1.3" />
-    <Line x1="17" y1="46" x2="11" y2="53" stroke="#1A1814" strokeWidth="1.3" />
-
-    {/* Crane cab & counterweight */}
-    <Rect x="4" y="11" width="9" height="6" rx="1" fill="#F6B91E" stroke="#1A1814" strokeWidth="1.7" />
-    <Rect x="11" y="11" width="8" height="5" fill="#F6B91E" stroke="#1A1814" strokeWidth="1.7" />
-
-    {/* Crane top peak & boom */}
-    <Polygon points="14,3 10,11 18,11" fill="#FFFFFF" stroke="#1A1814" strokeWidth="1.7" strokeLinejoin="round" />
-    <Line x1="4" y1="11" x2="58" y2="11" stroke="#1A1814" strokeWidth="2.2" strokeLinecap="round" />
-    <Line x1="14" y1="3" x2="56" y2="11" stroke="#1A1814" strokeWidth="1.4" />
-    <Line x1="14" y1="3" x2="6" y2="11" stroke="#1A1814" strokeWidth="1.4" />
-
-    {/* Hanging cable & hook */}
-    <Line x1="50" y1="11" x2="50" y2="21" stroke="#1A1814" strokeWidth="1.6" />
-    <Rect x="48" y="20" width="4" height="3" fill="#F6B91E" stroke="#1A1814" strokeWidth="1.3" />
-    <Path d="M50 23 C50 26, 53 26.5, 53 24.5 C53 23.5, 51.8 23.2, 51.5 24" stroke="#1A1814" strokeWidth="1.6" strokeLinecap="round" fill="none" />
-  </Svg>
-);
-
-// ── Hand-drawn golden brush swoosh underline ────────────────────────────────
-export const HeroSwooshUnderline = ({ width = 235 }) => (
-  <Svg width={width} height={14} viewBox="0 0 240 14" fill="none" style={{ marginTop: 1 }}>
-    <Path
-      d="M3 10.5 C68 4.5, 165 2.5, 236 4.5"
-      stroke="#F5B21B"
-      strokeWidth="3.2"
-      strokeLinecap="round"
-    />
-    <Path
-      d="M52 12.2 C110 8.2, 175 7.2, 224 8.2"
-      stroke="#F5B21B"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      opacity={0.9}
-    />
-  </Svg>
-);
-
-// ── Minimalist Architectural Blueprint & Contour Watermark ──────────────────
-export const SignupBackgroundArtwork = () => {
-  const { width, height } = useWindowDimensions();
-  const blueprintStroke = 'rgba(214, 172, 72, 0.30)';
-  const contourStroke   = 'rgba(222, 194, 128, 0.26)';
-
-  return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { zIndex: 0 }]}>
-      <Svg
-        width={width}
-        height={height}
-        viewBox="0 0 390 844"
-        preserveAspectRatio="xMidYMid slice"
-        fill="none"
-      >
-        {/* ── Top-right organic topographical contour lines ── */}
-        <Path d="M180 -8 C196 42, 230 68, 272 92 C318 118, 360 144, 405 186" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M200 -8 C214 36, 246 60, 286 82 C328 106, 368 130, 408 168" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M220 -8 C232 30, 262 52, 300 72 C338 94, 375 116, 410 150" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M240 -8 C250 24, 278 44, 314 62 C348 82, 382 102, 412 132" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M260 -8 C268 18, 294 36, 328 52 C358 70, 388 88, 414 114" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M280 -8 C286 12, 310 28, 342 42 C368 58, 394 74, 416 96" stroke={contourStroke} strokeWidth="0.9" />
-
-        {/* ── Tower crane silhouette (upper right, jib angled up-left) ── */}
-        {/* Lattice mast */}
-        <Line x1="333" y1="88" x2="333" y2="196" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="342" y1="88" x2="342" y2="196" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="333" y1="98"  x2="342" y2="108" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="342" y1="98"  x2="333" y2="108" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="333" y1="110" x2="342" y2="120" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="342" y1="110" x2="333" y2="120" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="333" y1="122" x2="342" y2="132" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="342" y1="122" x2="333" y2="132" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="333" y1="134" x2="342" y2="144" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="342" y1="134" x2="333" y2="144" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="333" y1="146" x2="342" y2="156" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="342" y1="146" x2="333" y2="156" stroke={blueprintStroke} strokeWidth="0.7" />
-        {/* Top peak, operator cab, angled jib (up-left) & counter-jib (down-right) */}
-        <Polygon points="337.5,72 332,88 343,88" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="256" y1="96" x2="394" y2="124" stroke={blueprintStroke} strokeWidth="0.95" />
-        <Line x1="256" y1="101" x2="394" y2="129" stroke={blueprintStroke} strokeWidth="0.7" />
-        <Line x1="337.5" y1="72" x2="262" y2="97" stroke={blueprintStroke} strokeWidth="0.75" />
-        <Line x1="337.5" y1="72" x2="388" y2="123" stroke={blueprintStroke} strokeWidth="0.75" />
-        {/* Cable & hook */}
-        <Line x1="274" y1="100" x2="274" y2="142" stroke={blueprintStroke} strokeWidth="0.75" />
-        <Rect x="272" y="140" width="4" height="3" stroke={blueprintStroke} strokeWidth="0.7" />
-
-        {/* ── Minimalist architectural perspective building frame ── */}
-        {/* Main upper roof slab */}
-        <Polygon points="205,162 292,135 374,160 288,186" stroke={blueprintStroke} strokeWidth="0.9" />
-        <Line x1="205" y1="162" x2="205" y2="170" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="205" y1="170" x2="288" y2="194" stroke={blueprintStroke} strokeWidth="0.85" />
-
-        {/* Vertical columns & glazing mullions */}
-        <Line x1="205" y1="170" x2="205" y2="216" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="238" y1="158" x2="238" y2="208" stroke={blueprintStroke} strokeWidth="0.75" />
-        <Line x1="265" y1="148" x2="265" y2="202" stroke={blueprintStroke} strokeWidth="0.75" />
-        <Line x1="292" y1="135" x2="292" y2="296" stroke={blueprintStroke} strokeWidth="0.9" />
-        <Line x1="322" y1="144" x2="322" y2="298" stroke={blueprintStroke} strokeWidth="0.8" />
-        <Line x1="348" y1="152" x2="348" y2="300" stroke={blueprintStroke} strokeWidth="0.8" />
-        <Line x1="374" y1="160" x2="374" y2="302" stroke={blueprintStroke} strokeWidth="0.85" />
-
-        {/* Cantilevered middle balcony jutting left */}
-        <Polygon points="154,216 280,186 364,208 238,240" stroke={blueprintStroke} strokeWidth="0.9" />
-        <Line x1="154" y1="216" x2="154" y2="246" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="154" y1="246" x2="238" y2="266" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="238" y1="240" x2="238" y2="266" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="238" y1="266" x2="364" y2="236" stroke={blueprintStroke} strokeWidth="0.85" />
-        <Line x1="196" y1="226" x2="196" y2="256" stroke={blueprintStroke} strokeWidth="0.75" />
-
-        {/* Lower structural bay & ground perspective */}
-        <Line x1="220" y1="262" x2="220" y2="302" stroke={blueprintStroke} strokeWidth="0.8" />
-        <Line x1="254" y1="262" x2="254" y2="298" stroke={blueprintStroke} strokeWidth="0.8" />
-        <Line x1="220" y1="292" x2="392" y2="268" stroke={blueprintStroke} strokeWidth="0.8" />
-        <Line x1="140" y1="310" x2="392" y2="292" stroke={blueprintStroke} strokeWidth="0.8" />
-        <Line x1="185" y1="326" x2="392" y2="308" stroke={blueprintStroke} strokeWidth="0.75" />
-        <Line x1="292" y1="296" x2="170" y2="334" stroke={blueprintStroke} strokeWidth="0.75" />
-
-        {/* ── Bottom-left faint contour lines ── */}
-        <Path d="M-10 610 C28 604, 62 620, 80 656 C98 692, 90 740, 118 788 C136 818, 160 838, 188 855" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M-10 632 C22 626, 52 642, 68 674 C84 706, 78 750, 102 794 C118 822, 140 840, 164 855" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M-10 654 C16 648, 42 664, 56 692 C70 722, 66 760, 86 800 C100 826, 120 842, 140 855" stroke={contourStroke} strokeWidth="0.9" />
-        <Path d="M-10 676 C10 672, 32 686, 44 710 C56 738, 54 770, 70 806 C82 830, 100 844, 116 855" stroke={contourStroke} strokeWidth="0.9" />
-      </Svg>
-    </View>
-  );
+const ICONS = {
+  user: 'M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2 M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
+  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z',
+  mail: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M22 7l-10 7L2 7',
+  lock: 'M5 10h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2z M7 10V7a5 5 0 0 1 10 0v3 M12 14.5v3',
+  eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  eyeOff: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M4 3l16 18',
+  pin: 'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0z M12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  arrow: 'M3 12h18 M14 5l7 7-7 7',
 };
+
+export const Icon = ({ name, size }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d={ICONS[name]} stroke={INK} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+export const ConzaBrandMark = ({ width, height }) => (
+  <Svg width={width} height={height} viewBox="0 0 420 480" fill="none">
+    <G stroke={INK} strokeWidth={9} strokeLinejoin="round" strokeLinecap="round">
+      <Path d="M45 130H380L408 157H177V185H115V157H80V185H45Z M100 408H180V432H100Z" fill={GOLD} />
+      <Path d="M115 185V140Q125 125 150 125L168 150V185Z" fill={GOLD} />
+      <Path d="M258 432V205L328 248V432Z M320 296L384 334V432H320Z" fill={GOLD} />
+      <Path d="M198 432V322L290 270V432Z M322 298L338 308V430H322Z" fill="#FFF" />
+      <Path d="M45 130L140 62L350 130 M122 128L140 62L157 128 M120 185V408 M160 185V408" />
+      <Path d="M120 195L160 235L120 275L160 315L120 355L160 395 M160 195L120 235L160 275L120 315L160 355L120 395" strokeWidth={7} />
+      <Path d="M225 348L268 322 M225 376L268 350 M225 405L268 380 M73 434H415 M362 160V205 M352 206H374V224H352Z M363 226V238Q380 240 377 255Q368 272 350 260" />
+    </G>
+  </Svg>
+);
+
+export const HeroSwooshUnderline = ({ width, height }) => (
+  <Svg width={width} height={height} viewBox="0 0 290 32" fill="none">
+    <Path d="M2 18C70 6 185 4 287 11C220 10 110 11 2 18Z" fill="#FBBB22" stroke="#FBBB22" strokeWidth={3} strokeLinejoin="round" />
+    <Path d="M287 11C210 9 120 14 85 23C130 19 180 21 220 27" stroke="#FBBB22" strokeWidth={4} strokeLinecap="round" />
+  </Svg>
+);
+
+// Top contours, in reference-image pixels
+const CONTOURS = [
+  'M286 0C300 70 350 100 420 110S520 160 565 215S640 260 690 255',
+  'M302 0C318 62 362 88 430 96S535 140 578 196S645 232 690 224',
+  'M320 0C335 52 378 76 442 82S548 122 592 176S650 205 690 194',
+  'M340 0C352 44 392 62 455 68S560 100 605 155S655 180 690 166',
+  'M362 0C372 34 408 50 468 53S572 82 618 132S662 153 690 138',
+  'M386 0C394 26 425 38 482 39S585 62 630 108S668 126 690 112',
+  'M412 0C418 18 445 26 498 24S598 42 642 82S672 98 690 84',
+  'M442 0C445 10 466 14 515 9S612 20 655 55S678 70 690 60',
+];
+
+export const SignupBackgroundArtwork = ({ width, height, viewBox }) => (
+  <Svg width={width} height={height} viewBox={viewBox} fill="none">
+    <G stroke="#F6DFA4" strokeWidth={1}>
+      {CONTOURS.map((d) => <Path key={d} d={d} />)}
+      {[0, 16, 32, 48, 64, 80, 96].map((o) => (
+        <Path key={o} d={`M-20 ${1090 + o}C${90 - o / 2} ${1080 + o} ${105 - o / 2} ${1150 + o} ${120 - o / 2} ${1230 + o / 2}S${230 - o} ${1300 + o} ${270 - o} ${1480 + o / 2}`} />
+      ))}
+    </G>
+    {/* Crane and building sketch (traced at 3x from x=270) */}
+    <G transform="translate(270 0) scale(0.3333)" stroke="#EBC25F" strokeWidth={3} strokeLinecap="round">
+      <Path d="M370 390L400 368L680 418L677 442L370 390 M400 368L415 398L440 375L460 406L485 383L505 414L530 391L550 422L575 399L595 430L620 407L640 437L665 415" />
+      <Path d="M700 337L677 442 M700 337L720 442 M700 337L370 385 M700 337L540 420 M700 337L810 440 M680 430H815V452L720 446 M770 460H800V482H770Z M672 450H718V485L700 495L675 485Z" />
+      <Path d="M680 495V760 M718 495V760 M680 515L718 555L680 595L718 635L680 675L718 715L680 755 M718 515L680 555L718 595L680 635L718 675L680 715L718 755 M550 430V505 M563 430L558 505 M548 508H564L560 525Q566 540 550 537" />
+      <Path d="M180 665L455 487L605 590 M455 487V900 M230 640V900 M320 578V760 M342 585V760 M605 590V720 M412 455L505 515 M500 455L420 510 M240 645L440 700 M228 560V660 M455 420V480" />
+      <Path d="M430 750L560 695L730 800L630 828Z M560 695V720L725 805 M630 828V940 M730 800L735 965 M600 678L712 636L795 702 M712 636L720 800 M765 665L788 1150 M735 800L745 1155" />
+      <Path d="M200 990L560 932L750 970 M220 1003L562 955L750 988 M560 932V955 M455 985V1110 M478 985V1110 M205 1000V1110 M262 1005V1110 M335 1020H450V1110 M335 1020V1110 M600 1000V1110 M633 1000V1110 M780 910V1140L740 1160 M830 900L850 1150" />
+      <Path d="M488 750L560 722L705 800 M510 762L575 735 M548 775L610 752 M590 795L650 775 M355 1040L385 1025 M352 1075L425 1030 M385 1095L450 1050 M225 1040L255 1015 M222 1085L258 1050 M500 850V980 M600 840V960" strokeWidth={1.5} />
+      <Path d="M0 1030L200 1000 M640 1295L485 1370 M640 1295L815 1335 M740 1220L853 1240 M560 1250L760 1160 M125 1340L300 1290 M495 520L700 660" strokeWidth={2} />
+    </G>
+  </Svg>
+);
