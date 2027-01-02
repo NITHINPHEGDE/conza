@@ -17,6 +17,7 @@ const { startLocationFlush, flushLocationBuffer }  = require('./services/workerS
 const authRoutes    = require('./routes/authRoutes');
 const workerRoutes  = require('./routes/workerRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
+const walletRoutes  = require('./routes/walletRoutes');
 const http          = require('http');
 const { initSocket } = require('./services/socketService');
 
@@ -51,6 +52,7 @@ if (process.env.NODE_ENV === 'development') app.use(morgan('dev'));
 app.use('/api/workers',  authLimiter, authRoutes);
 app.use('/api/workers',  apiLimiter,  workerRoutes);
 app.use('/api/bookings', apiLimiter,  bookingRoutes);
+app.use('/api/wallet',   apiLimiter,  walletRoutes);
 
 app.get('/', (req, res) =>
   res.json({ success: true, status: 'ok', service: 'conza-bp-backend' })

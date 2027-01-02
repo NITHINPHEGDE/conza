@@ -1,5 +1,7 @@
 const Wallet   = require('../models/Wallet')
 const Customer = require('../models/Customer')
+const Worker   = require('../models/Worker')
+const { bustWorkerSessionCache } = require('../config/workersRedis')
 const { sendSuccess, sendPaginated } = require('../utils/response')
 const { createError } = require('../utils/error')
 
@@ -45,7 +47,50 @@ exports.getCustomerWallets = async (req, res, next) => {
   }
 }
 
-// ── Worker / Vendor / BP wallets — read from Wallet collection ───────────────
+// ── Worker wallets — read directly from real workers DB ──────────────────────
+exports.getWorkerWallets = async (req, res, next) => {
+  try {
+    const { search = '', page = 1, limit = 20 } = req.query
+    const pageNum  = parseInt(page)
+    const limitNum = parseInt(limit)
+
+    const query = {}
+    if (search) {
+      query.$or = [
+        { fullName: { $regex: search, $options: 'i' } },
+        { phone:    { $regex: search, $options: 'i' } },
+        { labourId: { $regex: search, $options: 'i' } },
+        { email:    { $regex: search, $options: 'i' } },
+      ]
+    }
+
+    const total   = await Worker.countDocuments(query)
+    const workers = await Worker.find(query)
+      .select('fullName phone email labourId walletBalance status')
+      .sort({ walletBalance: -1 })
+      .skip((pageNum - 1) * limitNum)
+      .limit(limitNum)
+      .lean()
+
+    const data = workers.map((w) => ({
+      _id:         w._id,
+      ownerId:     w._id,
+      ownerName:   w.fullName || w.email || 'Unknown',
+      ownerPhone:  w.phone || '',
+      labourId:    w.labourId || '',
+      ownerType:   'worker',
+      balance:     w.walletBalance ?? 0,
+      totalCredit: 0,
+      totalDebit:  0,
+    }))
+
+    sendPaginated(res, data, total, pageNum, limitNum)
+  } catch (err) {
+    next(err)
+  }
+}
+
+// ── Vendor / BP wallets — read from Wallet collection ────────────────────────
 const getWallets = (ownerType) => async (req, res, next) => {
   try {
     const { search = '', page = 1, limit = 20 } = req.query
@@ -60,7 +105,6 @@ const getWallets = (ownerType) => async (req, res, next) => {
   }
 }
 
-exports.getWorkerWallets = getWallets('worker')
 exports.getVendorWallets = getWallets('vendor')
 exports.getBPWallets = getWallets('business_partner')
 
@@ -85,23 +129,46 @@ exports.creditWallet = async (req, res, next) => {
       return sendSuccess(res, 200, 'Wallet credited', { wallet })
     }
 
-    // No Wallet doc → treat id as a Customer _id directly
+    // No Wallet doc → try Customer _id, then Worker _id
     const customer = await Customer.findByIdAndUpdate(
       req.params.id,
       { $inc: { walletBalance: amount } },
       { new: true }
     ).select('fullName phone walletBalance')
-    if (!customer) return next(createError(404, 'Customer not found.'))
+    if (customer) {
+      req.auditTarget = `Customer Wallet - ${customer.fullName}`
+      req.auditDetails = `Credited ₹${amount}: ${description}`
+      return sendSuccess(res, 200, 'Wallet credited', {
+        wallet: {
+          _id: customer._id,
+          ownerId: customer._id,
+          ownerName: customer.fullName,
+          ownerType: 'customer',
+          balance: customer.walletBalance,
+        },
+      })
+    }
 
-    req.auditTarget = `Customer Wallet - ${customer.fullName}`
+    const worker = await Worker.findByIdAndUpdate(
+      req.params.id,
+      { $inc: { walletBalance: amount } },
+      { new: true }
+    ).select('fullName phone labourId walletBalance categories')
+    if (!worker) return next(createError(404, 'Wallet owner not found.'))
+
+    await bustWorkerSessionCache(worker._id, (worker.categories || []).map((c) => c.name))
+
+    req.auditTarget = `Worker Wallet - ${worker.fullName}`
     req.auditDetails = `Credited ₹${amount}: ${description}`
     sendSuccess(res, 200, 'Wallet credited', {
       wallet: {
-        _id: customer._id,
-        ownerId: customer._id,
-        ownerName: customer.fullName,
-        ownerType: 'customer',
-        balance: customer.walletBalance,
+        _id: worker._id,
+        ownerId: worker._id,
+        ownerName: worker.fullName,
+        ownerPhone: worker.phone,
+        labourId: worker.labourId,
+        ownerType: 'worker',
+        balance: worker.walletBalance,
       },
     })
   } catch (err) {
@@ -139,31 +206,61 @@ exports.debitWallet = async (req, res, next) => {
       return sendSuccess(res, 200, 'Wallet debited', { wallet: updatedWallet })
     }
 
-    // No Wallet doc → treat id as a Customer _id directly
-    const updatedCustomer = await Customer.findOneAndUpdate(
+    // No Wallet doc → try Customer _id, then Worker _id
+    const customerExists = await Customer.exists({ _id: req.params.id })
+    if (customerExists) {
+      const updatedCustomer = await Customer.findOneAndUpdate(
+        { _id: req.params.id, walletBalance: { $gte: amount } },
+        { $inc: { walletBalance: -amount } },
+        { new: true }
+      ).select('fullName phone walletBalance')
+
+      if (!updatedCustomer) {
+        return next(createError(400, 'Insufficient wallet balance.'))
+      }
+
+      req.auditTarget = `Customer Wallet - ${updatedCustomer.fullName}`
+      req.auditDetails = `Debited ₹${amount}: ${description}`
+      return sendSuccess(res, 200, 'Wallet debited', {
+        wallet: {
+          _id: updatedCustomer._id,
+          ownerId: updatedCustomer._id,
+          ownerName: updatedCustomer.fullName,
+          ownerType: 'customer',
+          balance: updatedCustomer.walletBalance,
+        },
+      })
+    }
+
+    const workerExists = await Worker.exists({ _id: req.params.id })
+    if (!workerExists) return next(createError(404, 'Wallet owner not found.'))
+
+    const updatedWorker = await Worker.findOneAndUpdate(
       { _id: req.params.id, walletBalance: { $gte: amount } },
       { $inc: { walletBalance: -amount } },
       { new: true }
-    ).select('fullName phone walletBalance')
+    ).select('fullName phone labourId walletBalance categories')
 
-    if (!updatedCustomer) {
-      const customerExists = await Customer.exists({ _id: req.params.id })
-      if (!customerExists) return next(createError(404, 'Customer not found.'))
+    if (!updatedWorker) {
       return next(createError(400, 'Insufficient wallet balance.'))
     }
 
-    req.auditTarget = `Customer Wallet - ${updatedCustomer.fullName}`
+    await bustWorkerSessionCache(updatedWorker._id, (updatedWorker.categories || []).map((c) => c.name))
+
+    req.auditTarget = `Worker Wallet - ${updatedWorker.fullName}`
     req.auditDetails = `Debited ₹${amount}: ${description}`
     sendSuccess(res, 200, 'Wallet debited', {
       wallet: {
-        _id: updatedCustomer._id,
-        ownerId: updatedCustomer._id,
-        ownerName: updatedCustomer.fullName,
-        ownerType: 'customer',
-        balance: updatedCustomer.walletBalance,
+        _id: updatedWorker._id,
+        ownerId: updatedWorker._id,
+        ownerName: updatedWorker.fullName,
+        ownerPhone: updatedWorker.phone,
+        labourId: updatedWorker.labourId,
+        ownerType: 'worker',
+        balance: updatedWorker.walletBalance,
       },
     })
   } catch (err) {
     next(err)
   }
-}
+}

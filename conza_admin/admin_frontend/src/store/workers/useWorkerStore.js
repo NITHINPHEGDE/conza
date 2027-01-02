@@ -88,6 +88,15 @@ const useWorkerStore = create((set, get) => ({
     }
   },
 
+  updateWorkerWalletBalance: (id, walletBalance) => {
+    set((state) => ({
+      workers: state.workers.map((w) => (w.id === id || w._id === id) ? { ...w, walletBalance } : w),
+      selectedWorker: state.selectedWorker && (state.selectedWorker.id === id || state.selectedWorker._id === id)
+        ? { ...state.selectedWorker, walletBalance }
+        : state.selectedWorker,
+    }))
+  },
+
   deleteWorker: async (id) => {
     try {
       const res = await workerService.delete(id)

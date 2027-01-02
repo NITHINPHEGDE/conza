@@ -1,17 +1,25 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, HardHat, Phone, Mail, MapPin, Star, Calendar, CheckCircle, XCircle, Wallet, Briefcase, ShieldCheck, IndianRupee, CreditCard, ExternalLink } from 'lucide-react'
+import { ArrowLeft, HardHat, Phone, Mail, MapPin, Star, Calendar, CheckCircle, XCircle, Wallet, Briefcase, ShieldCheck, IndianRupee, CreditCard, ExternalLink, Plus, Minus } from 'lucide-react'
 import useWorkerStore from '../store/workers/useWorkerStore'
 import workerService from '../services/workerService'
+import api from '../services/api'
 import StatusBadge from '../components/common/StatusBadge'
 import Button from '../components/common/Button'
+import Modal from '../components/common/Modal'
+import Input from '../components/common/Input'
 import Breadcrumb from '../components/layout/Breadcrumb'
 
 export default function WorkerDetails() {
   const { id } = useParams()
-  const { selectedWorker: worker, fetchWorkerById, updateWorkerStatus, verifyWorker, loading, error } = useWorkerStore()
+  const { selectedWorker: worker, fetchWorkerById, updateWorkerStatus, verifyWorker, updateWorkerWalletBalance, loading, error } = useWorkerStore()
   const [bookings, setBookings] = useState([])
   const [bookingsLoading, setBookingsLoading] = useState(true)
+  const [walletModalOpen, setWalletModalOpen] = useState(false)
+  const [walletAction, setWalletAction] = useState('credit')
+  const [walletAmount, setWalletAmount] = useState('')
+  const [walletDesc, setWalletDesc] = useState('')
+  const [walletSaving, setWalletSaving] = useState(false)
 
   useEffect(() => {
     fetchWorkerById(id)
@@ -27,6 +35,32 @@ export default function WorkerDetails() {
   const verification = worker.verification || { aadhaar: false, pan: false, bank: false, documents: false }
   const earnings = worker.earnings || { total: 0, thisMonth: 0, pending: 0 }
   const skills = worker.skills || []
+  const walletBalance = worker.walletBalance ?? 0
+
+  const openWalletModal = (action) => {
+    setWalletAction(action)
+    setWalletAmount('')
+    setWalletDesc('')
+    setWalletModalOpen(true)
+  }
+
+  const confirmWalletAction = async () => {
+    const amt = parseFloat(walletAmount)
+    if (!amt || amt <= 0) return
+    setWalletSaving(true)
+    try {
+      const res = await api.put(`/wallets/${worker._id || id}/${walletAction}`, { amount: amt, description: walletDesc })
+      const updatedBal = res?.data?.wallet?.balance ?? res?.wallet?.balance
+      if (updatedBal !== undefined) {
+        updateWorkerWalletBalance(worker._id || id, updatedBal)
+      }
+      setWalletModalOpen(false)
+    } catch (err) {
+      alert(err?.message || 'Action failed')
+    } finally {
+      setWalletSaving(false)
+    }
+  }
 
   return (
     <div className="space-y-6">
@@ -101,6 +135,10 @@ export default function WorkerDetails() {
               <div className="flex items-center gap-3">
                 <Star size={18} className="text-textMuted" />
                 <div><p className="text-xs text-textMuted">Rating</p><p className="text-sm font-medium text-textPrimary">{worker.rating} ({worker.totalJobs} jobs)</p></div>
+              </div>
+              <div className="flex items-center gap-3">
+                <Wallet size={18} className="text-textMuted" />
+                <div><p className="text-xs text-textMuted">Wallet Balance</p><p className="text-sm font-medium text-textPrimary">₹{walletBalance}</p></div>
               </div>
             </div>
             <div className="mt-4">
@@ -213,6 +251,27 @@ export default function WorkerDetails() {
 
         <div className="space-y-6">
           <div className="bg-surface rounded-xl border border-border p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-lg font-semibold text-textPrimary">Wallet</h3>
+              <div className="flex items-center gap-1">
+                <Button variant="ghost" size="sm" onClick={() => openWalletModal('credit')} title="Credit Wallet">
+                  <Plus size={14} className="text-success" />
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => openWalletModal('debit')} title="Debit Wallet">
+                  <Minus size={14} className="text-danger" />
+                </Button>
+              </div>
+            </div>
+            <div className="flex items-center justify-between p-3 rounded-lg bg-surfaceElevated">
+              <div className="flex items-center gap-2">
+                <Wallet size={16} className="text-green-500" />
+                <span className="text-sm text-textSecondary">Available Balance</span>
+              </div>
+              <span className="text-lg font-bold text-textPrimary">₹{walletBalance}</span>
+            </div>
+          </div>
+
+          <div className="bg-surface rounded-xl border border-border p-6">
             <h3 className="text-lg font-semibold text-textPrimary mb-4">Earnings</h3>
             <div className="space-y-4">
               <div className="flex items-center justify-between p-3 rounded-lg bg-surfaceElevated">
@@ -249,6 +308,41 @@ export default function WorkerDetails() {
           </div>
         </div>
       </div>
+
+      <Modal
+        isOpen={walletModalOpen}
+        onClose={() => setWalletModalOpen(false)}
+        title={`${walletAction === 'credit' ? 'Credit' : 'Debit'} Wallet`}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setWalletModalOpen(false)}>Cancel</Button>
+            <Button onClick={confirmWalletAction} disabled={walletSaving}>
+              {walletSaving ? 'Processing…' : 'Confirm'}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-textSecondary mb-4">
+          Worker: <strong>{worker.fullName}</strong><br />
+          Current Balance: <strong className="text-green-600">₹{walletBalance}</strong>
+        </p>
+        <Input
+          label="Amount (₹)"
+          type="number"
+          value={walletAmount}
+          onChange={(e) => setWalletAmount(e.target.value)}
+          placeholder="Enter amount"
+        />
+        <div className="mt-3">
+          <Input
+            label="Description (optional)"
+            type="text"
+            value={walletDesc}
+            onChange={(e) => setWalletDesc(e.target.value)}
+            placeholder="e.g. Promotional credit"
+          />
+        </div>
+      </Modal>
     </div>
   )
 }

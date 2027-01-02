@@ -69,9 +69,10 @@ const workerSchema = new mongoose.Schema(
     isVerified: { type: Boolean, default: false },
 
     // ── Stats ──────────────────────────────────────────────────────────────
-    pushToken: { type: String, default: null },
-    rating:    { type: Number, default: 5.0,  min: 0, max: 5 },
-    totalJobs: { type: Number, default: 0 },
+    pushToken:     { type: String, default: null },
+    rating:        { type: Number, default: 5.0,  min: 0, max: 5 },
+    totalJobs:     { type: Number, default: 0 },
+    walletBalance: { type: Number, default: 0 },
     memberSince: {
       type: String,
       default: () =>

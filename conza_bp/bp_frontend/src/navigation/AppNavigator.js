@@ -20,6 +20,7 @@ import LoginScreen          from '../screens/auth/LoginScreen';
 import SignUpScreen         from '../screens/auth/SignUpScreen';
 import HelpFAQScreen      from '../screens/HelpFAQScreen';
 import LegalScreen        from '../screens/LegalScreen';
+import WalletScreen       from '../screens/WalletScreen';
 import SuspendedScreen           from '../screens/SuspendedScreen';
 import PendingVerificationScreen from '../screens/PendingVerificationScreen';
 import VerificationBanner        from '../components/VerificationBanner';
@@ -150,6 +151,7 @@ const MainAppStack = () => {
       <Stack.Screen name="ActiveJob"      component={ActiveJobScreen}      options={CARD_OPTS} />
       <Stack.Screen name="HelpFAQ"        component={HelpFAQScreen}        options={CARD_OPTS} />
       <Stack.Screen name="Legal"          component={LegalScreen}          options={CARD_OPTS} />
+      <Stack.Screen name="Wallet"         component={WalletScreen}         options={CARD_OPTS} />
     </Stack.Navigator>
   );
 };

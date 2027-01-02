@@ -90,6 +90,7 @@ export default function WorkerList() {
     )},
     { key: 'rating', title: 'Rating', render: (row) => `⭐ ${row.rating}` },
     { key: 'totalJobs', title: 'Jobs' },
+    { key: 'walletBalance', title: 'Wallet', render: (row) => `₹${row.walletBalance ?? 0}` },
     { key: 'status', title: 'Status', render: (row) => <StatusBadge status={row.status} /> },
     { key: 'actions', title: 'Actions', render: (row) => (
       <div className="flex items-center gap-2">

@@ -9,6 +9,7 @@ const showAppAlert = (title, message) => {
   }
 };
 import { toggleOnlineAPI } from '../services/workerService';
+import { walletService } from '../services/walletService';
 import {
   startLocationTracking,
   stopLocationTracking,
@@ -44,6 +45,10 @@ const usePartnerStore = create((set, get) => ({
       } else {
         stopLocationTracking();
       }
+      if (worker.walletBalance !== undefined) {
+        set({ walletBalance: worker.walletBalance ?? 0 });
+      }
+      get().fetchWalletBalance();
 
       setTimeout(async () => {
         try {
@@ -65,8 +70,24 @@ const usePartnerStore = create((set, get) => ({
 
   clearWorker: () => {
     stopLocationTracking();
-    set({ worker: null, isOnline: false, activeJob: null, activeJobId: null });
+    set({ worker: null, isOnline: false, activeJob: null, activeJobId: null, walletBalance: 0 });
     AsyncStorage.removeItem('activeJobId');
+  },
+
+  // ── Wallet ─────────────────────────────────────────────────────────────
+  walletBalance: 0,
+  walletLoading: false,
+
+  fetchWalletBalance: async () => {
+    try {
+      set({ walletLoading: true });
+      const data = await walletService.getBalance();
+      set({ walletBalance: data?.balance ?? 0 });
+    } catch {
+      // ignore
+    } finally {
+      set({ walletLoading: false });
+    }
   },
 
   updateWorkerProfile: async (updates) => {

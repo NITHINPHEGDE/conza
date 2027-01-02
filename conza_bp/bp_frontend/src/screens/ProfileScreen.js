@@ -255,8 +255,10 @@ const ProfileScreen = ({ navigation }) => {
   const todaysJobs    = usePartnerStore((s) => s.todaysJobs);
   const todaysEarnings = usePartnerStore((s) => s.todaysEarnings);
   const rating        = usePartnerStore((s) => s.worker?.rating ?? 5.0);
-  const updateProfile = usePartnerStore((s) => s.updateWorkerProfile);
-  const setWorker     = usePartnerStore((s) => s.setWorker);
+  const updateProfile      = usePartnerStore((s) => s.updateWorkerProfile);
+  const setWorker          = usePartnerStore((s) => s.setWorker);
+  const walletBalance      = usePartnerStore((s) => s.walletBalance);
+  const fetchWalletBalance = usePartnerStore((s) => s.fetchWalletBalance);
   const [editVisible, setEditVisible] = useState(false);
 
   // Reviews & ratings left by customers — pulled from the shared reviews
@@ -267,6 +269,7 @@ const ProfileScreen = ({ navigation }) => {
   useEffect(() => {
     let isMounted = true;
     (async () => {
+      fetchWalletBalance();
       if (!profile.labourId) {
         const fresh = await getMe();
         if (isMounted && fresh) setWorker(fresh);
@@ -304,6 +307,10 @@ const ProfileScreen = ({ navigation }) => {
 
   const handleLegal = useCallback((tab) => {
     navigation.navigate('Legal', { tab });
+  }, [navigation]);
+
+  const handleOpenWallet = useCallback(() => {
+    navigation.navigate('Wallet');
   }, [navigation]);
 
   return (
@@ -353,6 +360,30 @@ const ProfileScreen = ({ navigation }) => {
           <View style={styles.statDivider} />
           <StatCard value={rating.toFixed(1)} label="Rating" />
         </View>
+
+        {/* Wallet & Gift Card */}
+        <TouchableOpacity style={styles.walletCard} activeOpacity={0.85} onPress={handleOpenWallet}>
+          <View style={styles.walletCardTop}>
+            <View style={styles.walletCardIconWrap}>
+              <MaterialCommunityIcons name="wallet-outline" size={18} color={colors.textPrimary} />
+            </View>
+            <Text style={styles.walletCardTitle}>Conza Cash & Gift Card</Text>
+            <View style={styles.walletNewBadge}>
+              <Text style={styles.walletNewBadgeText}>NEW</Text>
+            </View>
+            <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textMuted} />
+          </View>
+          <View style={styles.walletCardDivider} />
+          <View style={styles.walletCardBottom}>
+            <View>
+              <Text style={styles.walletCardLabel}>Available Balance</Text>
+              <Text style={styles.walletCardValue}>₹{walletBalance}</Text>
+            </View>
+            <TouchableOpacity style={styles.walletAddBtn} activeOpacity={0.8} onPress={handleOpenWallet}>
+              <Text style={styles.walletAddBtnText}>Add Balance</Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
 
         {/* Profile Info */}
         {(profile.labourId || profile.locationText || profile.bio || profile.experience != null) && (
@@ -546,6 +577,53 @@ const styles = StyleSheet.create({
   catChipActive:     { backgroundColor: colors.accentYellowSoft, borderColor: colors.accentYellow },
   catChipText:       { fontSize: 13, fontWeight: '600', color: colors.textSecondary },
   catChipTextActive: { color: colors.accentAmber, fontWeight: '700' },
+
+  walletCard: {
+    backgroundColor: 'rgba(245,200,66,0.10)',
+    marginHorizontal: 20,
+    marginTop: 16,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: 'rgba(240,165,0,0.30)',
+    padding: 16,
+  },
+  walletCardTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  walletCardIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: colors.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  walletCardTitle: { flex: 1, fontSize: 15, fontWeight: '800', color: colors.textPrimary },
+  walletNewBadge: {
+    backgroundColor: colors.success,
+    borderRadius: 6,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    marginRight: 4,
+  },
+  walletNewBadgeText: { fontSize: 9.5, fontWeight: '800', color: colors.white, letterSpacing: 0.3 },
+  walletCardDivider: {
+    height: 1,
+    backgroundColor: 'rgba(240,165,0,0.25)',
+    marginVertical: 14,
+  },
+  walletCardBottom: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  walletCardLabel: { fontSize: 12, color: colors.textSecondary, fontWeight: '600', marginBottom: 3 },
+  walletCardValue: { fontSize: 17, fontWeight: '800', color: colors.textPrimary },
+  walletAddBtn: {
+    backgroundColor: colors.surface,
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  walletAddBtnText: { fontSize: 13, fontWeight: '700', color: colors.textPrimary },
 });
 
 export default ProfileScreen;
