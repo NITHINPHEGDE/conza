@@ -190,12 +190,18 @@ const LabourHomeScreen = ({ navigation }) => {
           </Text>
         </View>
 
-        <OnlineToggle
-          isOnline={isOnline}
-          isToggling={isToggling}
-          toggleDirection={toggleDirection}
-          onPress={toggleOnline}
-        />
+        <View style={styles.headerActions}>
+          <TouchableOpacity style={styles.walletPill} activeOpacity={0.8} onPress={handleOpenWallet}>
+            <MaterialCommunityIcons name="wallet-outline" size={16} color={colors.accentAmber} />
+            <Text style={styles.walletPillText}>₹{walletBalance}</Text>
+          </TouchableOpacity>
+          <OnlineToggle
+            isOnline={isOnline}
+            isToggling={isToggling}
+            toggleDirection={toggleDirection}
+            onPress={toggleOnline}
+          />
+        </View>
       </View>
 
 
@@ -207,22 +213,6 @@ const LabourHomeScreen = ({ navigation }) => {
         <View style={styles.statSpacer} />
         <StatsCard emoji="⭐" value={String(rating)}        label="Rating" />
       </View>
-
-      <TouchableOpacity style={styles.walletCard} activeOpacity={0.85} onPress={handleOpenWallet}>
-        <View style={styles.walletLeft}>
-          <View style={styles.walletIconWrap}>
-            <MaterialCommunityIcons name="wallet-outline" size={19} color={colors.textPrimary} />
-          </View>
-          <View>
-            <Text style={styles.walletLabel}>Conza Cash Wallet</Text>
-            <Text style={styles.walletValue}>₹{walletBalance}</Text>
-          </View>
-        </View>
-        <View style={styles.walletRight}>
-          <Text style={styles.walletActionText}>Open Wallet</Text>
-          <MaterialCommunityIcons name="chevron-right" size={18} color={colors.textPrimary} />
-        </View>
-      </TouchableOpacity>
 
       <SectionHeader
         title={`New Requests (${requests.length})`}
@@ -302,47 +292,30 @@ const styles = StyleSheet.create({
   statsRow: {
     flexDirection: 'row',
     paddingHorizontal: 20,
-    marginBottom: 16,
+    marginBottom: 26,
   },
   statSpacer: { width: 10 },
-  walletCard: {
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: 'rgba(245,200,66,0.12)',
-    marginHorizontal: 20,
-    marginBottom: 22,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: 'rgba(240,165,0,0.30)',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    gap: 8,
   },
-  walletLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  walletIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    backgroundColor: colors.surface,
+  walletPill: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 5,
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
     borderWidth: 1,
     borderColor: colors.border,
   },
-  walletLabel: { fontSize: 11.5, fontWeight: '600', color: colors.textSecondary, marginBottom: 2 },
-  walletValue: { fontSize: 16, fontWeight: '800', color: colors.textPrimary },
-  walletRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    backgroundColor: colors.surface,
-    borderRadius: 10,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderWidth: 1,
-    borderColor: colors.border,
+  walletPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textPrimary,
   },
-  walletActionText: { fontSize: 12, fontWeight: '700', color: colors.textPrimary },
   emptyState: {
     alignItems: 'center',
     paddingTop: 60,
