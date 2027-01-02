@@ -48,6 +48,7 @@ const signupRules = [
     .trim().notEmpty().withMessage('Government document for proof is required.')
     .isURL({ protocols: ['http', 'https'], require_protocol: true }).withMessage('Invalid government document URL.'),
   body('email').optional({ nullable: true, checkFalsy: true }).isEmail().withMessage('Invalid email address.'),
+  body('referralCode').optional({ nullable: true, checkFalsy: true }).isString().trim().isLength({ max: 64 }).withMessage('Invalid referral code.'),
   // Pricing (minCharge / baseCharge / perDayCharge) is admin-managed per
   // category and is no longer accepted from the sign-up form — see
   // workerService.signUpWorker(), which derives it from ServiceCategory.

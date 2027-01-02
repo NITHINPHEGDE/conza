@@ -179,6 +179,7 @@ const signUpWorker = async (data) => {
     fullName, username, password, phone, email,
     categories, skills, locationText,
     experience, bio, profileImage, govtDocumentImage,
+    referralCode,
   } = data;
 
   if (!govtDocumentImage) {
@@ -220,6 +221,7 @@ const signUpWorker = async (data) => {
     bio: bio || '',
     profileImage: profileImage || null,
     govtDocumentImage,
+    referralCode: referralCode ? String(referralCode).trim() : '',
     isOnline: true,
   });
 

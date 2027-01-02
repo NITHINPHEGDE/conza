@@ -47,6 +47,7 @@ const workerSchema = new mongoose.Schema({
   rating: { type: Number, default: 5.0 },
   totalJobs: { type: Number, default: 0 },
   walletBalance: { type: Number, default: 0 },
+  referralCode: { type: String, trim: true, default: '' },
   memberSince: { type: String, default: '' },
 
   // Admin-managed fields

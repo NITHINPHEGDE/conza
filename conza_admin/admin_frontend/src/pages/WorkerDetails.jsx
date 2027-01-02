@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { ArrowLeft, HardHat, Phone, Mail, MapPin, Star, Calendar, CheckCircle, XCircle, Wallet, Briefcase, ShieldCheck, IndianRupee, CreditCard, ExternalLink, Plus, Minus } from 'lucide-react'
+import { ArrowLeft, HardHat, Phone, Mail, MapPin, Star, Calendar, CheckCircle, XCircle, Wallet, Briefcase, ShieldCheck, IndianRupee, CreditCard, ExternalLink, Plus, Minus, Gift } from 'lucide-react'
 import useWorkerStore from '../store/workers/useWorkerStore'
 import workerService from '../services/workerService'
 import api from '../services/api'
@@ -139,6 +139,10 @@ export default function WorkerDetails() {
               <div className="flex items-center gap-3">
                 <Wallet size={18} className="text-textMuted" />
                 <div><p className="text-xs text-textMuted">Wallet Balance</p><p className="text-sm font-medium text-textPrimary">₹{walletBalance}</p></div>
+              </div>
+              <div className="flex items-center gap-3">
+                <Gift size={18} className="text-textMuted" />
+                <div><p className="text-xs text-textMuted">Referral Code</p><p className="text-sm font-medium text-textPrimary">{worker.referralCode || 'N/A'}</p></div>
               </div>
             </div>
             <div className="mt-4">

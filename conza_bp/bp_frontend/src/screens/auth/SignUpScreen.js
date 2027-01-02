@@ -94,7 +94,7 @@ const SignUpScreen = ({ navigation }) => {
     fullName: '', username: '', password: '', confirmPassword: '',
     phone: '', categories: [], skills: [],
     location: '', experience: '', bio: '', availability: true,
-    email: '', profileImage: null, govtDocumentImage: null,
+    email: '', referralCode: '', profileImage: null, govtDocumentImage: null,
   });
 
   const [errors, setErrors]         = useState({});
@@ -297,6 +297,7 @@ const SignUpScreen = ({ navigation }) => {
         bio:         form.bio.trim(),
         availability:form.availability,
         email:             form.email.trim() || null,
+        referralCode:      form.referralCode.trim(),
         profileImage:      form.profileImage,
         govtDocumentImage: form.govtDocumentImage,
         rating:            5.0,
@@ -402,6 +403,7 @@ const SignUpScreen = ({ navigation }) => {
           <SectionHeader title="Contact Details" />
           <Field label="Phone Number" value={form.phone} onChangeText={set('phone')} placeholder="10-digit mobile number" keyboardType="phone-pad" error={errors.phone} />
           <Field label="Email ID" value={form.email} onChangeText={set('email')} placeholder="your@email.com" keyboardType="email-address" error={errors.email} optional />
+          <Field label="Enter Referral Code" value={form.referralCode} onChangeText={set('referralCode')} placeholder="e.g. REF123" optional />
 
           {/* ── Professional ─────────────────────────────────────────── */}
           <SectionHeader title="Professional Info" subtitle="This helps customers find the right person" />
