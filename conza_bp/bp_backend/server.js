@@ -18,6 +18,9 @@ const authRoutes    = require('./routes/authRoutes');
 const workerRoutes  = require('./routes/workerRoutes');
 const bookingRoutes = require('./routes/bookingRoutes');
 const walletRoutes  = require('./routes/walletRoutes');
+const referralRoutes = require('./routes/referralRoutes');
+const internalRoutes = require('./routes/internalRoutes');
+const { startReferralReconciler } = require('./services/referralService');
 const http          = require('http');
 const { initSocket } = require('./services/socketService');
 
@@ -29,6 +32,7 @@ initSocket(server);
 connectDB();
 require('./config/redis').getRedis().connect().catch(() => {});
 startLocationFlush();
+startReferralReconciler();
 
 const allowedOrigins = process.env.ALLOWED_ORIGINS
   ? process.env.ALLOWED_ORIGINS.split(',')
@@ -53,6 +57,8 @@ app.use('/api/workers',  authLimiter, authRoutes);
 app.use('/api/workers',  apiLimiter,  workerRoutes);
 app.use('/api/bookings', apiLimiter,  bookingRoutes);
 app.use('/api/wallet',   apiLimiter,  walletRoutes);
+app.use('/api/referrals', apiLimiter, referralRoutes);
+app.use('/api/internal',  internalRoutes);
 
 app.get('/', (req, res) =>
   res.json({ success: true, status: 'ok', service: 'conza-bp-backend' })

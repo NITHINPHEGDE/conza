@@ -16,6 +16,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useNavigation, useFocusEffect } from '@react-navigation/native';
 import usePartnerStore from '../store/usePartnerStore';
 import { colors } from '../theme/colors';
+import { referralService } from '../services/referralService';
+import { formatPaise } from '../utils/formatPaise';
 
 const WALLET_ACCENT      = '#F0A500';
 const WALLET_BANNER_BG   = '#FEF9E7';
@@ -37,10 +39,14 @@ const WalletScreen = () => {
   const fetchWalletBalance = usePartnerStore((s) => s.fetchWalletBalance);
 
   const [amount, setAmount] = useState('1000');
+  const [referralPaise, setReferralPaise] = useState(null);
 
   useFocusEffect(
     useCallback(() => {
       fetchWalletBalance();
+      referralService.getSummary()
+        .then((res) => setReferralPaise(res.summary.availableBalancePaise))
+        .catch(() => setReferralPaise(null));
     }, [fetchWalletBalance])
   );
 
@@ -98,6 +104,19 @@ const WalletScreen = () => {
           <Text style={styles.balanceLabel}>AVAILABLE BALANCE</Text>
           <Text style={styles.balanceValue}>{displayBalance}</Text>
         </View>
+
+        {/* Referral earnings, kept separate from the balance above */}
+        <TouchableOpacity style={styles.giftRow} onPress={() => navigation.navigate('Referral')} activeOpacity={0.8}>
+          <View style={styles.giftLeft}>
+            <View style={styles.giftIconWrap}>
+              <MaterialCommunityIcons name="account-multiple-plus-outline" size={18} color={colors.textPrimary} />
+            </View>
+            <Text style={styles.giftText}>
+              Referral Balance: {referralPaise === null ? '–' : formatPaise(referralPaise)}
+            </Text>
+          </View>
+          <MaterialCommunityIcons name="chevron-right" size={20} color={colors.textMuted} />
+        </TouchableOpacity>
 
         {/* Promo banner */}
         <View style={styles.promoBanner}>

@@ -116,4 +116,7 @@ bookingSchema.index({ status: 1, createdAt: -1 });
 // autobook: find this worker's pending candidate requests fast
 bookingSchema.index({ isAutobook: 1, 'workerStatuses.worker': 1, 'workerStatuses.status': 1 });
 
+// referral reconciliation sweep
+bookingSchema.index({ bookingType: 1, updatedAt: -1 });
+
 module.exports = mongoose.model('Booking', bookingSchema);

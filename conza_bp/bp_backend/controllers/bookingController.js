@@ -8,6 +8,7 @@ const { calculateHourlyCharge } = require('../utils/billingUtils');
 const ServiceCategory = require('../models/ServiceCategory');
 const { computeWorkerEarningEstimate } = require('../utils/earningEstimate');
 const { notifyCustomerBackend } = require('../utils/notifyCustomerBackend');
+const { settleBookingSafely } = require('../services/referralService');
 require('../models/User');
 
 const ARRIVAL_RADIUS_METERS = 50;
@@ -283,6 +284,7 @@ const updateBookingStatus = async (req, res) => {
       }
 
       await booking.save();
+      if (status === 'completed') await settleBookingSafely(booking._id);
 
       await Promise.allSettled([
         invalidateCache(`bp:worker:${workerIdStr}:requests:pending:*`, `bp:worker:${workerIdStr}:history:*`, `bp:booking:${bookingId}`),
@@ -422,6 +424,7 @@ const updateBookingStatus = async (req, res) => {
 
     booking.status = status;
     await booking.save();
+    if (status === 'completed') await settleBookingSafely(booking._id);
 
     if (status === 'accepted') {
       await Worker.updateMany({ _id: { $in: booking.workers } }, { isAvailable: false });
@@ -693,6 +696,7 @@ const markCashCollected = async (req, res) => {
     }
 
     await booking.save();
+    await settleBookingSafely(booking._id);
 
     await Promise.allSettled([
       invalidateCache(

@@ -22,14 +22,17 @@ router.get('/transactions', protect, async (req, res) => {
     const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 20));
     const skip  = (page - 1) * limit;
 
+    // Referral entries have their own history at /api/referrals/transactions
+    const filter = { worker: req.worker._id, bucket: { $ne: 'referral' } };
+
     const [transactions, total] = await Promise.all([
-      WalletTransaction.find({ worker: req.worker._id })
+      WalletTransaction.find(filter)
         .sort({ createdAt: -1 })
         .skip(skip)
         .limit(limit)
         .select('-__v')
         .lean(),
-      WalletTransaction.countDocuments({ worker: req.worker._id }),
+      WalletTransaction.countDocuments(filter),
     ]);
 
     res.json({

@@ -309,7 +309,8 @@ const SignUpScreen = ({ navigation }) => {
       navigation.replace('MainApp');
     } catch (err) {
       const msg = err.message;
-      if (msg.toLowerCase().includes('phone'))    setErrors({ phone: msg });
+      if (msg.toLowerCase().includes('referral'))  setErrors({ referralCode: msg });
+      else if (msg.toLowerCase().includes('phone')) setErrors({ phone: msg });
       else if (msg.toLowerCase().includes('username')) setErrors({ username: msg });
       else if (msg.toLowerCase().includes('email'))    setErrors({ email: msg });
       else if (msg.toLowerCase().includes('document') || msg.toLowerCase().includes('proof')) setErrors({ govtDocumentImage: msg });
@@ -403,7 +404,7 @@ const SignUpScreen = ({ navigation }) => {
           <SectionHeader title="Contact Details" />
           <Field label="Phone Number" value={form.phone} onChangeText={set('phone')} placeholder="10-digit mobile number" keyboardType="phone-pad" error={errors.phone} />
           <Field label="Email ID" value={form.email} onChangeText={set('email')} placeholder="your@email.com" keyboardType="email-address" error={errors.email} optional />
-          <Field label="Enter Referral Code" value={form.referralCode} onChangeText={set('referralCode')} placeholder="e.g. REF123" optional />
+          <Field label="Referral Code" value={form.referralCode} onChangeText={set('referralCode')} placeholder="e.g. CBL0001" error={errors.referralCode} optional />
 
           {/* ── Professional ─────────────────────────────────────────── */}
           <SectionHeader title="Professional Info" subtitle="This helps customers find the right person" />

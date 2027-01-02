@@ -38,12 +38,18 @@ const walletTransactionSchema = new mongoose.Schema(
 
     referenceType: {
       type: String,
-      enum: ['Booking', 'Admin', 'System', null],
+      enum: ['Booking', 'Admin', 'System', 'Referral', null],
       default: null,
     },
     referenceId: { type: String, default: null },
 
     description: { type: String, default: '' },
+
+    // Which balance the entry belongs to. Referral entries also carry exact paise.
+    bucket:             { type: String, enum: ['earnings', 'referral'], default: 'earnings' },
+    amountPaise:        { type: Number },
+    balanceBeforePaise: { type: Number },
+    balanceAfterPaise:  { type: Number },
 
     status: {
       type:    String,
@@ -51,10 +57,9 @@ const walletTransactionSchema = new mongoose.Schema(
       default: 'completed',
     },
 
+    // Indexed below (unique). A second field-level index would block the unique one.
     idempotencyKey: {
       type:   String,
-      sparse: true,
-      index:  true,
     },
 
     metadata: {
@@ -75,6 +80,7 @@ const walletTransactionSchema = new mongoose.Schema(
 );
 
 walletTransactionSchema.index({ worker: 1, createdAt: -1 });
+walletTransactionSchema.index({ worker: 1, bucket: 1, createdAt: -1 });
 walletTransactionSchema.index({ referenceType: 1, referenceId: 1 });
 walletTransactionSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 

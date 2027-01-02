@@ -6,6 +6,7 @@ const AppError         = require('../utils/AppError');
 const generateToken    = require('../utils/generateToken');
 const { getRedis }     = require('../config/redis');
 const { getDistanceInMeters } = require('../utils/geoUtils');
+const { resolveReferrer } = require('./referralService');
 
 // ── GPS Write Buffer & Worker Presence (Issues #28, #29) ────────────────────
 // Live coordinates are stored in Redis sorted set (GEO_KEY) and periodically
@@ -203,6 +204,7 @@ const signUpWorker = async (data) => {
       throw new AppError('Email is already registered.', 400);
   }
 
+  const referrer        = await resolveReferrer(referralCode, { phone, username, email });
   const categoriesArray = await resolveCategoriesArray(categories);
   const validatedSkills = await validateSkillsSelection(skills, categoriesArray.map((c) => c.name));
   const labourId        = await generateLabourId();
@@ -221,7 +223,8 @@ const signUpWorker = async (data) => {
     bio: bio || '',
     profileImage: profileImage || null,
     govtDocumentImage,
-    referralCode: referralCode ? String(referralCode).trim() : '',
+    referralCode: referrer ? referrer.labourId : '',
+    referredBy: referrer ? referrer._id : null,
     isOnline: true,
   });
 

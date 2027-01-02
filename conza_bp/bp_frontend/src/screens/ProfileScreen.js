@@ -385,6 +385,17 @@ const ProfileScreen = ({ navigation }) => {
           </View>
         </TouchableOpacity>
 
+        {/* Referral */}
+        <View style={styles.section}>
+          <Text style={styles.sectionTitle}>Referrals</Text>
+          <MenuItem
+            icon="account-multiple-plus-outline"
+            label="Refer & Earn"
+            sub="Your code, referred workers and earnings"
+            onPress={() => navigation.navigate('Referral')}
+          />
+        </View>
+
         {/* Profile Info */}
         {(profile.labourId || profile.locationText || profile.bio || profile.experience != null) && (
           <View style={styles.section}>

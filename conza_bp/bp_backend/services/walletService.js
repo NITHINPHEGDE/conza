@@ -175,4 +175,56 @@ const refundWallet = async ({
   return { ledger, balanceAfter };
 };
 
-module.exports = { debitWallet, creditWallet, refundWallet };
+// Referral wallet movement and its ledger row, in the caller's transaction.
+const applyReferralEntry = async ({
+  workerId, type, amountPaise, referenceId, description, idempotencyKey, metadata, session,
+}) => {
+  if (!session) throw new Error('walletService.applyReferralEntry requires a MongoDB session');
+  if (!Number.isSafeInteger(amountPaise) || amountPaise <= 0) throw new Error('Amount must be positive integer paise');
+  if (!['credit', 'debit'].includes(type)) throw new Error('Invalid referral entry type');
+  if (!idempotencyKey) throw new Error('idempotencyKey is required');
+
+  const existing = await WalletTransaction.findOne({ idempotencyKey }).session(session).lean();
+  if (existing) return { ledger: existing, idempotentReplay: true };
+
+  const delta = type === 'credit' ? amountPaise : -amountPaise;
+  const worker = await Worker.findOneAndUpdate(
+    { _id: workerId, ...(delta < 0 && { referralBalancePaise: { $gte: amountPaise } }) },
+    { $inc: { referralBalancePaise: delta } },
+    { session, new: true }
+  ).select('referralBalancePaise').lean();
+
+  // A referrer deleted by admin has no wallet left to reverse from.
+  if (!worker) {
+    if (delta < 0 && !(await Worker.exists({ _id: workerId }).session(session))) return { ledger: null };
+    throw new Error(delta < 0 ? 'Insufficient referral balance' : 'Worker not found');
+  }
+
+  const after = worker.referralBalancePaise;
+  const before = after - delta;
+
+  const [ledger] = await WalletTransaction.create(
+    [{
+      worker: workerId,
+      bucket: 'referral',
+      type,
+      direction: type === 'credit' ? 'in' : 'out',
+      amount: amountPaise / 100,
+      amountPaise,
+      balanceBefore: before / 100,
+      balanceAfter: after / 100,
+      balanceBeforePaise: before,
+      balanceAfterPaise: after,
+      referenceType: 'Referral',
+      referenceId: String(referenceId),
+      description,
+      status: 'completed',
+      idempotencyKey,
+      metadata,
+    }],
+    { session }
+  );
+  return { ledger };
+};
+
+module.exports = { debitWallet, creditWallet, refundWallet, applyReferralEntry };

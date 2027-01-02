@@ -74,6 +74,12 @@ const workerSchema = new mongoose.Schema(
     totalJobs:     { type: Number, default: 0 },
     walletBalance: { type: Number, default: 0 },
     referralCode:  { type: String, trim: true, default: '' },
+    // Set once at signup; `immutable` blocks every later change.
+    referredBy: {
+      type: mongoose.Schema.Types.ObjectId, ref: 'Worker', default: null, immutable: true, index: true,
+    },
+    // Referral wallet, integer paise, kept apart from walletBalance.
+    referralBalancePaise: { type: Number, default: 0, min: 0 },
     memberSince: {
       type: String,
       default: () =>
